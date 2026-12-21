@@ -1,0 +1,43 @@
+[package]
+name = "ryzen-undervolt"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal Ryzen Curve Optimizer undervolting tool for Windows (PawnIO + SMU)"
+license = "MIT"
+
+[lib]
+name = "ryzen_undervolt"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ryzen-undervolt"
+path = "src/bin/ryzen-undervolt.rs"
+
+[[bin]]
+name = "ryzen-undervolt-gui"
+path = "src/bin/ryzen-undervolt-gui.rs"
+
+[dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+eframe = { version = "0.38", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
