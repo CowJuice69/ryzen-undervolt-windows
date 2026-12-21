@@ -83,10 +83,12 @@ Double-click `ryzen-undervolt-gui.exe` (accept the UAC prompt). Use the slider t
 ## How it works
 
 - `pawnio.rs` opens `\\?\GLOBALROOT\Device\PawnIO`, loads the signed `RyzenSMU.bin` module and executes exported functions through `DeviceIoControl` (the same interface used by UXTU/ZenStates). The global `Access_PCI` mutex is held while talking to the SMU.
-- `smu.rs` sends the Vermeer Curve Optimizer commands through the module's `ioctl_send_smu_command` export:
+- `smu.rs` talks to the Vermeer **MP1 mailbox** (`cmd 0x3B10530`, `rsp 0x3B1057C`, `args 0x3B109C4`) using the module's `ioctl_read_smu_register` / `ioctl_write_smu_register` exports (same handshake as `ryzen_smu`/ZenStates), and sends:
   - `0x35` set core offset (core mask in bits 20..28, offset in the low 16 bits)
   - `0x36` reset all offsets
   - `0x48` get core offset
+
+  Note: the module's generic `ioctl_send_smu_command` export always targets the RSMU/PSMU mailbox (`0x3B10524`), which rejects `0x48` with `0xFD` (prerequisite unmet) on Vermeer — that is why the CO commands go through the MP1 register flow instead.
 - `cpu.rs` uses CPUID (vendor/family/model) and `GetLogicalProcessorInformationEx` (physical core count).
 - `config.rs` / `autostart.rs` handle the config file and the `schtasks` boot task.
 

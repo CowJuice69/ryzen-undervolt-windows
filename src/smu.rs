@@ -1,17 +1,19 @@
 //! Ryzen SMU Curve Optimizer commands (Vermeer / Ryzen 5000 desktop).
 //!
-//! Uses the `ioctl_send_smu_command` export of the signed PawnIO RyzenSMU
-//! module. The command IDs and argument encoding match the Linux
-//! `ryzen_smu` driver implementation.
+//! Uses the signed PawnIO RyzenSMU module for SMU register access and talks
+//! to the Vermeer MP1 mailbox (`0x3B10530` / `0x3B1057C` / `0x3B109C4`) with
+//! the same handshake as `ryzen_smu` and ZenStates:
+//! wait for RSP != 0, clear RSP, write the six arguments, write the command,
+//! poll RSP until non-zero, then read the arguments back.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::error::Error;
 use crate::pawnio::PawnIo;
 
-pub const OP_SET_CORE_OFFSET: u64 = 0x35;
-pub const OP_RESET_ALL_OFFSETS: u64 = 0x36;
-pub const OP_GET_CORE_OFFSET: u64 = 0x48;
+pub const OP_SET_CORE_OFFSET: u32 = 0x35;
+pub const OP_RESET_ALL_OFFSETS: u32 = 0x36;
+pub const OP_GET_CORE_OFFSET: u32 = 0x48;
 
 pub const OFFSET_MIN: i32 = -200;
 pub const OFFSET_MAX: i32 = 0;
@@ -21,6 +23,13 @@ pub const MAX_CORES: usize = 16;
 
 /// Codename enum value of Vermeer in the RyzenSMU PawnIO module.
 pub const MODULE_CODENAME_VERMEER: i64 = 11;
+
+// MP1 mailbox registers on Vermeer (also used for Matisse, Milan, Chagall, ...).
+const MP1_CMD: u64 = 0x3B10_530;
+const MP1_RSP: u64 = 0x3B10_57C;
+const MP1_ARGS: u64 = 0x3B10_9C4;
+
+const POLL_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoreResult {
@@ -42,22 +51,64 @@ impl Smu {
         })
     }
 
-    fn send(&self, op: u64, args: [u64; 6]) -> Result<[u64; 6], Error> {
-        let mut input = [0u64; 7];
-        input[0] = op;
-        input[1..].copy_from_slice(&args);
+    fn read_reg(&self, address: u64) -> Result<u32, Error> {
         let output = self
             .pawn
-            .with_pci_lock(|| self.pawn.execute("ioctl_send_smu_command", &input, 6))?;
-        if output.len() < 6 {
-            return Err(Error::Smu(format!(
-                "command 0x{op:02X} returned {} values, expected 6",
-                output.len()
-            )));
+            .execute("ioctl_read_smu_register", &[address], 1)?;
+        output
+            .first()
+            .map(|value| *value as u32)
+            .ok_or_else(|| Error::Smu(format!("reading SMU register {address:#x} returned no data")))
+    }
+
+    fn write_reg(&self, address: u64, value: u32) -> Result<(), Error> {
+        self.pawn
+            .execute("ioctl_write_smu_register", &[address, value as u64], 0)?;
+        Ok(())
+    }
+
+    fn wait_for_nonzero(&self, register: u64, what: &str) -> Result<u32, Error> {
+        let deadline = Instant::now() + POLL_TIMEOUT;
+        loop {
+            let value = self.read_reg(register)?;
+            if value != 0 {
+                return Ok(value);
+            }
+            if Instant::now() >= deadline {
+                return Err(Error::Smu(format!("timed out waiting for the SMU {what}")));
+            }
+            std::thread::yield_now();
         }
-        let mut result = [0u64; 6];
-        result.copy_from_slice(&output[..6]);
-        Ok(result)
+    }
+
+    /// Send a command to the MP1 mailbox and return the response arguments.
+    fn send_mp1(&self, op: u32, args: [u32; 6]) -> Result<[u32; 6], Error> {
+        self.pawn.with_pci_lock(|| {
+            // The SMU requires the previous response to be consumed (RSP != 0)
+            // before a new command can be issued.
+            self.wait_for_nonzero(MP1_RSP, "mailbox to become idle")?;
+            self.write_reg(MP1_RSP, 0)?;
+
+            for (index, value) in args.iter().enumerate() {
+                self.write_reg(MP1_ARGS + (index as u64) * 4, *value)?;
+            }
+
+            self.write_reg(MP1_CMD, op)?;
+
+            let status = self.wait_for_nonzero(MP1_RSP, "command response")?;
+            if status != 0x01 {
+                return Err(Error::Smu(format!(
+                    "command 0x{op:02X} failed: {} (0x{status:02X})",
+                    status_name(status)
+                )));
+            }
+
+            let mut result = [0u32; 6];
+            for (index, slot) in result.iter_mut().enumerate() {
+                *slot = self.read_reg(MP1_ARGS + (index as u64) * 4)?;
+            }
+            Ok(result)
+        })
     }
 
     /// Codename as reported by the RyzenSMU PawnIO module (11 = Vermeer).
@@ -83,8 +134,9 @@ impl Smu {
     }
 
     pub fn get_core_offset(&self, core: usize) -> Result<i32, Error> {
-        let result = self.send(OP_GET_CORE_OFFSET, core_args(core_mask(core)?))?;
-        Ok(to_signed_32(result[0] as u32))
+        let args = [core_mask(core)? as u32, 0, 0, 0, 0, 0];
+        let result = self.send_mp1(OP_GET_CORE_OFFSET, args)?;
+        Ok(decode_offset(result[0]))
     }
 
     pub fn set_core_offset(&self, core: usize, offset: i32) -> Result<(), Error> {
@@ -93,13 +145,13 @@ impl Smu {
                 "offset {offset} mV is outside the supported range {OFFSET_MIN}..{OFFSET_MAX}"
             )));
         }
-        let arg = core_mask(core)? | ((offset as u32 as u64) & 0xFFFF);
-        self.send(OP_SET_CORE_OFFSET, core_args(arg))?;
+        let arg = (core_mask(core)? as u32) | ((offset as u32) & 0xFFFF);
+        self.send_mp1(OP_SET_CORE_OFFSET, [arg, 0, 0, 0, 0, 0])?;
         Ok(())
     }
 
     pub fn reset_all_offsets(&self) -> Result<(), Error> {
-        self.send(OP_RESET_ALL_OFFSETS, [0; 6])?;
+        self.send_mp1(OP_RESET_ALL_OFFSETS, [0; 6])?;
         Ok(())
     }
 
@@ -135,8 +187,15 @@ impl Smu {
     }
 }
 
-fn core_args(arg1: u64) -> [u64; 6] {
-    [arg1, 0, 0, 0, 0, 0]
+pub fn status_name(status: u32) -> &'static str {
+    match status {
+        0x01 => "OK",
+        0xFC => "REJECTED - BUSY",
+        0xFD => "REJECTED - PREREQUISITE UNMET",
+        0xFE => "UNKNOWN COMMAND",
+        0xFF => "FAILED",
+        _ => "UNKNOWN STATUS",
+    }
 }
 
 /// Encode the core id into the SMU core mask used as the first argument.
@@ -148,9 +207,14 @@ pub fn core_mask(core_id: usize) -> Result<u64, Error> {
     Ok((((id & 8) << 5) | (id & 7)) << 20)
 }
 
-/// Interpret an SMU response word as a signed 32-bit offset.
-pub fn to_signed_32(value: u32) -> i32 {
-    value as i32
+/// Decode a Curve Optimizer offset response.
+///
+/// The offset lives in the low 16 bits of the response word (two's
+/// complement), matching the 16-bit write mask. Masking before sign
+/// extension avoids stray upper bits turning a negative offset into a large
+/// positive number.
+pub fn decode_offset(value: u32) -> i32 {
+    (value & 0xFFFF) as u16 as i16 as i32
 }
 
 #[cfg(test)]
@@ -171,9 +235,17 @@ mod tests {
     }
 
     #[test]
-    fn signed_conversion() {
-        assert_eq!(to_signed_32(0xFFFF_FFE2), -30);
-        assert_eq!(to_signed_32(0x8000_0000), i32::MIN);
-        assert_eq!(to_signed_32(0x7FFF_FFFF), i32::MAX);
+    fn offset_decoding_handles_16_and_32_bit_values() {
+        assert_eq!(decode_offset(0xFFFF_FFE2), -30);
+        assert_eq!(decode_offset(0x0000_FFE2), -30);
+        assert_eq!(decode_offset(0x0000_0000), 0);
+        assert_eq!(decode_offset(0x0000_001E), 30);
+        assert_eq!(decode_offset(0xABCD_0000), 0);
+    }
+
+    #[test]
+    fn status_names() {
+        assert_eq!(status_name(0x01), "OK");
+        assert_eq!(status_name(0xFD), "REJECTED - PREREQUISITE UNMET");
     }
 }
