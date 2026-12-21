@@ -2,9 +2,9 @@
 
 Minimal Ryzen Curve Optimizer undervolting tool for Windows — the small, focused alternative to do-it-all tuning suites. Companion to [Linux-ryzen-undervolt-utility](https://github.com/CowJuice69/Linux-ryzen-undervolt-utility), using the same config format and SMU commands.
 
-Tested on: **AMD Ryzen 7 5700X3D** (Vermeer, 8 cores).
+Tested on: **AMD Ryzen 7 5700X3D** (Vermeer, 8 cores, SMU 56.78.0 / `0x00384e00`).
 
-> ⚠️ Early prototype (v0.1.0). Hardware access itself still needs an elevated smoke test on a real machine (see [Status](#status)).
+> v0.1.0 — working CLI + GUI on the CPU above; see [Status](#status) for what is verified.
 
 ## Features
 
@@ -94,24 +94,19 @@ Double-click `ryzen-undervolt-gui.exe` (accept the UAC prompt). Use the slider t
 
 ## Status
 
-What has been verified:
+Verified on an AMD Ryzen 7 5700X3D (Vermeer, SMU 56.78.0 / `0x00384e00`):
 
-- `cargo test` (12 unit tests: CPU classification, CPUID decoding, core mask, sign conversion, config parsing/validation)
-- CPU detection on a Ryzen 7 5700X3D: `Vermeer (family 0x19, model 0x21, 8 physical cores)`
-- Release build of both executables
+- `cargo test` (13 unit tests: CPU classification, CPUID decoding, core mask, offset decoding, config parsing/validation)
+- CPU detection: `Vermeer (family 0x19, model 0x21, 8 physical cores)`
+- `list` reads per-core offsets from the SMU via the MP1 mailbox (all cores `0 mV` on a fresh boot)
+- `set -30` and the GUI **Apply & Save** apply to all 8 cores with `-30 mV` readback and save the config
+- GUI: UAC self-elevation, offset slider, cores selector, current offsets, last-apply results
+- Startup task creation via the GUI checkbox
 
-What has **not** been verified yet:
+Not verified yet:
 
-- Real SMU communication (`list` / `set` / GUI) on hardware — the PawnIO device only allows elevated processes, so this needs to be run once as administrator
-- The startup task (`schtasks /SC ONSTART /RU SYSTEM`) end-to-end
+- The scheduled task actually re-applying the saved config after a reboot (needs one reboot test: `ryzen-undervolt.exe list` should show `-30 mV` without running `set`)
 - Behaviour on CPUs other than Vermeer
-
-## Testing checklist (first run as administrator)
-
-1. `ryzen-undervolt list` — should print current offsets for 8 cores (likely all `0 mV`)
-2. `ryzen-undervolt set -20` — should apply and report `[8/8 cores OK]`
-3. Reboot and verify `list` shows 0 again (offsets reset on reboot)
-4. Follow the same steps in the GUI, including the startup-task checkbox, then reboot and confirm `list` shows the saved offset
 
 If the SMU rejects the commands, check that no other tuning tool (UXTU, Ryzen Master, PBO2 Tuner) is running at the same time.
 
