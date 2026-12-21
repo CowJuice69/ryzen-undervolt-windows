@@ -8,8 +8,18 @@ use std::process::{Command, Output};
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const TASK_NAME: &str = "ryzen-undervolt";
 
+fn schtasks_exe() -> std::path::PathBuf {
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let candidate = std::path::PathBuf::from(root).join("System32").join("schtasks.exe");
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    std::path::PathBuf::from("schtasks.exe")
+}
+
 fn schtasks(args: &[&str]) -> Result<Output, String> {
-    Command::new("schtasks.exe")
+    Command::new(schtasks_exe())
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
