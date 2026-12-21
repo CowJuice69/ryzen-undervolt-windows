@@ -130,6 +130,12 @@ If the SMU rejects the commands, check that no other tuning tool (UXTU, Ryzen Ma
 - Curve Optimizer command tables from [irusanov/ZenStates-Core](https://github.com/irusanov/ZenStates-Core) and [brauliobo/zensmu](https://github.com/brauliobo/zensmu)
 - Command IDs and core-mask encoding also match [svenlange2/Ryzen-5800x3d-linux-undervolting](https://github.com/svenlange2/Ryzen-5800x3d-linux-undervolting) and the Linux `ryzen_smu` driver
 
+## Support
+
+If this tool is useful to you, you can support development on Ko-fi:
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/cowjuice69)
+
 ## License
 
 MIT (project code). Bundled `RyzenSMU.bin` is LGPL-2.1-or-later.

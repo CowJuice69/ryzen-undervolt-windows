@@ -770,6 +770,16 @@ impl App {
                     .monospace(),
             );
         });
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Made for Ryzen undervolters").color(MUTED).size(11.5));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.hyperlink_to(
+                    egui::RichText::new("Support on Ko-fi").color(ACCENT_LIGHT).size(12.5).strong(),
+                    "https://ko-fi.com/cowjuice69",
+                );
+            });
+        });
     }
 }
 
