@@ -2,12 +2,11 @@ use std::io::{self, IsTerminal, Write};
 use std::process::exit;
 
 use ryzen_undervolt::config::{self, Config};
-use ryzen_undervolt::cpu::{self, Support};
-use ryzen_undervolt::smu::{CoreResult, Smu, MAX_CORES, OFFSET_MIN};
+use ryzen_undervolt::cpu::{self, CpuInfo};
+use ryzen_undervolt::smu::{CoreResult, Smu, MAX_CORES};
 use ryzen_undervolt::{autostart, win};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const AGGRESSIVE_THRESHOLD: i32 = -100;
 
 fn fail(message: &str) -> ! {
     eprintln!("Error: {message}");
@@ -24,26 +23,12 @@ fn require_admin() {
     }
 }
 
-fn check_cpu(force: bool) -> cpu::CpuInfo {
+fn check_cpu() -> CpuInfo {
     let info = cpu::detect();
-    if info.support != Support::Supported {
-        let reason = match info.support {
-            Support::Untested => "has not been tested with this tool",
-            Support::Unsupported => "is not supported by this tool",
-            Support::Supported => unreachable!(),
-        };
-        let message = format!(
-            "CPU {} {}; Vermeer (Ryzen 5000 desktop) is the only confirmed family",
-            info.description(),
-            reason
-        );
-        if !force {
-            fail(&format!(
-                "{message}. Re-run with --force to override (at your own risk)"
-            ));
-        }
-        warn(&format!(
-            "{message} - continuing because --force was given"
+    if !info.is_supported() {
+        fail(&format!(
+            "Curve Optimizer is not supported on this CPU: {} (requires Zen 3 / Ryzen 5000 or newer, or a supported APU)",
+            info.description()
         ));
     }
     info
@@ -52,14 +37,12 @@ fn check_cpu(force: bool) -> cpu::CpuInfo {
 fn print_results(results: &[CoreResult]) {
     for r in results {
         let mark = if r.ok { "OK  " } else { "FAIL" };
-        let actual = r
-            .actual
-            .map(|v| format!("{v} mV"))
-            .unwrap_or_else(|| "N/A".to_string());
-        let mut line = format!(
-            "  [{mark}] Core {}: {} mV -> {}",
-            r.core, r.requested, actual
-        );
+        let actual = match r.actual {
+            Some(v) => format!("{v} mV"),
+            None if r.ok => "applied (no readback on this CPU)".to_string(),
+            None => "N/A".to_string(),
+        };
+        let mut line = format!("  [{mark}] Core {}: {} mV -> {}", r.core, r.requested, actual);
         if let Some(err) = &r.error {
             line.push_str(&format!(" ({err})"));
         } else if !r.ok && r.actual.is_some() {
@@ -124,14 +107,20 @@ fn parse_force_flag(args: &[String]) -> bool {
 
 fn cmd_set(args: &[String]) {
     let (offset, requested_cores, force) = parse_set_args(args);
-    if !(OFFSET_MIN..=-1).contains(&offset) {
+    let info = check_cpu();
+    let Some(caps) = info.caps else {
+        fail("Curve Optimizer is not supported on this CPU");
+    };
+
+    if !(caps.min..=-1).contains(&offset) {
         fail(&format!(
-            "offset must be between {OFFSET_MIN} and -1 mV (e.g. -30)"
+            "offset must be between {} and -1 mV for {} (e.g. {})",
+            caps.min,
+            info.codename,
+            caps.soft_min
         ));
     }
 
-    require_admin();
-    let info = check_cpu(force);
     let available = info.cores.min(MAX_CORES);
     let cores = requested_cores.unwrap_or(available);
     if !(1..=available).contains(&cores) {
@@ -141,9 +130,12 @@ fn cmd_set(args: &[String]) {
         ));
     }
 
-    if offset < AGGRESSIVE_THRESHOLD {
+    require_admin();
+
+    if offset < caps.soft_min {
         warn(&format!(
-            "{offset} mV is aggressive, typical range is -10 to -50 mV"
+            "{offset} mV is below the conservative limit of {} mV for {}; test stability carefully",
+            caps.soft_min, info.codename
         ));
         if !force {
             if !io::stdin().is_terminal() {
@@ -162,12 +154,12 @@ fn cmd_set(args: &[String]) {
         }
     }
 
-    let smu = match Smu::open() {
+    let smu = match Smu::open(caps, info.cores) {
         Ok(smu) => smu,
         Err(err) => fail(&err.to_string()),
     };
 
-    println!("Applying {offset} mV to {cores} cores...");
+    println!("Applying {offset} mV to {cores} cores ({})...", info.codename);
     let results = match smu.apply_offset(offset, cores) {
         Ok(results) => results,
         Err(err) => fail(&err.to_string()),
@@ -188,8 +180,11 @@ fn cmd_set(args: &[String]) {
 
 fn cmd_apply(args: &[String]) {
     let force = parse_force_flag(args);
+    let info = check_cpu();
+    let Some(caps) = info.caps else {
+        fail("Curve Optimizer is not supported on this CPU");
+    };
     require_admin();
-    check_cpu(force);
 
     let path = config::config_path();
     if !path.exists() {
@@ -203,14 +198,21 @@ fn cmd_apply(args: &[String]) {
         Err(err) => fail(&err),
     };
 
-    let smu = match Smu::open() {
+    if config.offset < caps.soft_min && !force {
+        warn(&format!(
+            "saved offset {} mV is below the conservative limit of {} mV for {} (continuing; the config was saved explicitly)",
+            config.offset, caps.soft_min, info.codename
+        ));
+    }
+
+    let smu = match Smu::open(caps, info.cores) {
         Ok(smu) => smu,
         Err(err) => fail(&err.to_string()),
     };
 
     println!(
-        "Applying saved config: {} mV to {} cores...",
-        config.offset, config.cores
+        "Applying saved config: {} mV to {} cores ({})...",
+        config.offset, config.cores, info.codename
     );
     let results = match smu.apply_offset(config.offset, config.cores) {
         Ok(results) => results,
@@ -223,15 +225,26 @@ fn cmd_apply(args: &[String]) {
 }
 
 fn cmd_list(args: &[String]) {
-    let force = parse_force_flag(args);
+    let _force = parse_force_flag(args);
+    let info = check_cpu();
+    let Some(caps) = info.caps else {
+        fail("Curve Optimizer is not supported on this CPU");
+    };
     require_admin();
-    let info = check_cpu(force);
-    let cores = info.cores.min(MAX_CORES);
-    let smu = match Smu::open() {
+    let smu = match Smu::open(caps, info.cores) {
         Ok(smu) => smu,
         Err(err) => fail(&err.to_string()),
     };
 
+    if caps.get.is_none() {
+        println!(
+            "{} does not provide Curve Optimizer readback; offsets cannot be listed.",
+            info.codename
+        );
+        return;
+    }
+
+    let cores = smu.target_count().min(info.cores);
     println!("Core  Offset");
     println!("------------");
     for core in 0..cores {
@@ -243,10 +256,13 @@ fn cmd_list(args: &[String]) {
 }
 
 fn cmd_reset(args: &[String]) {
-    let force = parse_force_flag(args);
+    let _force = parse_force_flag(args);
+    let info = check_cpu();
+    let Some(caps) = info.caps else {
+        fail("Curve Optimizer is not supported on this CPU");
+    };
     require_admin();
-    check_cpu(force);
-    let smu = match Smu::open() {
+    let smu = match Smu::open(caps, info.cores) {
         Ok(smu) => smu,
         Err(err) => fail(&err.to_string()),
     };
@@ -271,7 +287,23 @@ fn cmd_reset(args: &[String]) {
 
 fn cmd_info() {
     let info = cpu::detect();
-    println!("CPU:        {} [{}]", info.description(), info.support.as_str());
+    println!(
+        "CPU:        {} [{}]",
+        info.description(),
+        info.support.as_str()
+    );
+    match info.caps {
+        Some(caps) => {
+            println!(
+                "Curve Optimizer: supported ({}..{:+} mV, conservative limit {} mV, readback: {})",
+                caps.min,
+                caps.max,
+                caps.soft_min,
+                if caps.get.is_some() { "yes" } else { "no" }
+            );
+        }
+        None => println!("Curve Optimizer: not supported on this CPU"),
+    }
     println!("Elevated:   {}", if win::is_elevated() { "yes" } else { "no" });
     let path = config::config_path();
     match config::load(&path) {
@@ -312,13 +344,17 @@ fn cmd_show() {
 fn cmd_autostart(args: &[String]) {
     let action = args.first().map(String::as_str).unwrap_or("");
     match action {
-        "status" => {
-            if autostart::is_installed() {
-                println!("Startup task '{}' is installed", autostart::TASK_NAME);
-            } else {
-                println!("Startup task '{}' is not installed", autostart::TASK_NAME);
+        "status" => match autostart::query_state() {
+            autostart::TaskState::Installed => {
+                println!("Startup task '{}' is installed", autostart::TASK_NAME)
             }
-        }
+            autostart::TaskState::Missing => {
+                println!("Startup task '{}' is not installed", autostart::TASK_NAME)
+            }
+            autostart::TaskState::Unknown(err) => {
+                println!("Cannot query startup task: {err} (run elevated)")
+            }
+        },
         "install" => {
             require_admin();
             let exe = match std::env::current_exe() {
@@ -353,19 +389,28 @@ Minimal Ryzen Curve Optimizer undervolting tool for Windows (PawnIO + SMU)
 USAGE:
   ryzen-undervolt set <offset> [-c <cores>] [--force]   Apply and save an offset
   ryzen-undervolt apply [--force]                       Apply the saved config
-  ryzen-undervolt list [--force]                        Read current offsets from the SMU
-  ryzen-undervolt reset [--force]                       Reset offsets to 0 and remove saved config
+  ryzen-undervolt list                                  Read current offsets from the SMU
+  ryzen-undervolt reset                                 Reset offsets to 0 and remove saved config
   ryzen-undervolt show                                  Show the saved config
   ryzen-undervolt info                                  Show CPU, config and startup-task status
   ryzen-undervolt autostart <install|remove|status>     Manage the boot task (runs 'apply' as SYSTEM)
   ryzen-undervolt --version
 
+Supported CPUs:
+  Zen 3: Vermeer (verified), Chagall, Cezanne
+  Zen 3+/4 APUs: Rembrandt, Phoenix, Phoenix 2, Hawk Point
+  Zen 4: Raphael / Dragon Range, Storm Peak
+  Zen 5: Granite Ridge / Fire Range, Shimada Peak, Strix Point, Strix Halo, Krackan Point
+  Handhelds/consoles: Van Gogh, Cyan Skillfish (no readback on some of these)
+  Not supported: Zen 1, Zen 2 (Matisse/Renoir/...) and EPYC/server parts
+
 Options:
   -c, --cores <n>   Number of physical cores to apply the offset to (default: all detected)
-  --force           Skip the CPU support check and the aggressive value warning
+  --force           Skip the conservative-limit confirmation (set) / warning (apply)
   -h, --help        Show this help
 
 The offset is in Curve Optimizer steps (labelled mV): negative values undervolt, e.g. -30.
+Limits depend on the CPU (Zen 3: -30, Zen 4: -50, Zen 5: -60).
 Requires PawnIO (https://pawnio.eu) and administrator privileges for SMU commands."
     );
 }

@@ -6,7 +6,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::smu::{MAX_CORES, OFFSET_MIN};
+use crate::smu::MAX_CORES;
+
+/// Lowest offset supported by any Curve Optimizer capable Ryzen generation (Zen 5: -60).
+pub const OFFSET_MIN: i32 = -60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
@@ -25,9 +28,9 @@ pub fn config_path() -> PathBuf {
 }
 
 pub fn validate(offset: i32, cores: usize) -> Result<(), String> {
-    if !(OFFSET_MIN..=OFFSET_MAX_NEG_ONE).contains(&offset) {
+    if !(OFFSET_MIN..=-1).contains(&offset) {
         return Err(format!(
-            "offset must be between {OFFSET_MIN} and {OFFSET_MAX_NEG_ONE} mV (got {offset})"
+            "offset must be between {OFFSET_MIN} and -1 mV (got {offset})"
         ));
     }
     if !(1..=MAX_CORES).contains(&cores) {
@@ -35,8 +38,6 @@ pub fn validate(offset: i32, cores: usize) -> Result<(), String> {
     }
     Ok(())
 }
-
-const OFFSET_MAX_NEG_ONE: i32 = -1;
 
 pub fn load(path: &Path) -> Result<Config, String> {
     let text = match fs::read_to_string(path) {
@@ -131,9 +132,10 @@ mod tests {
     fn rejects_invalid_config() {
         assert!(validate(5, 8).is_err());
         assert!(validate(-30, 0).is_err());
-        assert!(validate(-201, 8).is_err());
-        assert!(validate(-30, 17).is_err());
+        assert!(validate(-61, 8).is_err());
+        assert!(validate(-30, 129).is_err());
         assert!(validate(-30, 8).is_ok());
+        assert!(validate(-60, 96).is_ok());
     }
 
     #[test]
