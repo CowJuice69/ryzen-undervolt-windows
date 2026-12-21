@@ -101,11 +101,10 @@ Verified on an AMD Ryzen 7 5700X3D (Vermeer, SMU 56.78.0 / `0x00384e00`):
 - `list` reads per-core offsets from the SMU via the MP1 mailbox (all cores `0 mV` on a fresh boot)
 - `set -30` and the GUI **Apply & Save** apply to all 8 cores with `-30 mV` readback and save the config
 - GUI: UAC self-elevation, offset slider, cores selector, current offsets, last-apply results
-- Startup task creation via the GUI checkbox
+- Startup task: after a reboot the saved config is re-applied automatically as SYSTEM (`list` and the GUI show `-30 mV` on all 8 cores without running `set`)
 
 Not verified yet:
 
-- The scheduled task actually re-applying the saved config after a reboot (needs one reboot test: `ryzen-undervolt.exe list` should show `-30 mV` without running `set`)
 - Behaviour on CPUs other than Vermeer
 
 If the SMU rejects the commands, check that no other tuning tool (UXTU, Ryzen Master, PBO2 Tuner) is running at the same time.
