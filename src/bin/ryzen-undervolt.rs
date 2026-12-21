@@ -283,14 +283,14 @@ fn cmd_info() {
         ),
         Err(_) => println!("Config:     {} (not saved)", path.display()),
     }
-    println!(
-        "Startup:    {}",
-        if autostart::is_installed() {
-            format!("task '{}' installed", autostart::TASK_NAME)
-        } else {
-            "no startup task".to_string()
+    let startup = match autostart::query_state() {
+        autostart::TaskState::Installed => format!("task '{}' installed", autostart::TASK_NAME),
+        autostart::TaskState::Missing => "no startup task".to_string(),
+        autostart::TaskState::Unknown(err) => {
+            format!("unknown ({err}) - run elevated to query the task")
         }
-    );
+    };
+    println!("Startup:    {startup}");
 }
 
 fn cmd_show() {
