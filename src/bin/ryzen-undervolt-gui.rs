@@ -487,7 +487,12 @@ impl App {
 
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Curve Optimizer offset").strong().size(15.0));
+                ui.label(
+                    egui::RichText::new("Curve Optimizer offset")
+                        .strong()
+                        .size(15.0)
+                        .color(TEXT),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let color = if self.offset < caps.soft_min { AMBER } else { ACCENT_LIGHT };
                     ui.label(
@@ -596,7 +601,12 @@ impl App {
     fn current_offsets_card(&self, ui: &mut egui::Ui) {
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Current offsets").strong().size(15.0));
+                ui.label(
+                    egui::RichText::new("Current offsets")
+                        .strong()
+                        .size(15.0)
+                        .color(TEXT),
+                );
                 ui.label(egui::RichText::new("live from the SMU").size(12.0).color(MUTED));
             });
             if !self.can_read() {
@@ -677,7 +687,12 @@ impl App {
             return;
         }
         card(ui, |ui| {
-            ui.label(egui::RichText::new("Last apply").strong().size(15.0));
+            ui.label(
+                egui::RichText::new("Last apply")
+                    .strong()
+                    .size(15.0)
+                    .color(TEXT),
+            );
             for r in &self.results {
                 ui.horizontal(|ui| {
                     ui.label(
