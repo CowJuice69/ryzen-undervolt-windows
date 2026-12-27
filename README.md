@@ -1,30 +1,103 @@
-# ryzen-undervolt (Windows)
+<div align="center">
 
-Minimal Ryzen Curve Optimizer undervolting tool for Windows — the small, focused alternative to do-it-all tuning suites. Companion to [Linux-ryzen-undervolt-utility](https://github.com/CowJuice69/Linux-ryzen-undervolt-utility), using the same config format and SMU commands.
+# ⚡ ryzen-undervolt (Windows)
 
-Verified on: **AMD Ryzen 7 5700X3D** (Vermeer, 8 cores, SMU 56.78.0 / `0x00384e00`).
+### Lower your Ryzen's voltage from Windows — a tiny CLI + GUI for Curve Optimizer, without a full tuning suite.
 
-## Features
+[![Release](https://img.shields.io/github/v/release/CowJuice69/ryzen-undervolt-windows?style=for-the-badge&label=release)](https://github.com/CowJuice69/ryzen-undervolt-windows/releases)
+[![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-2f81f7?style=for-the-badge&logo=windows11&logoColor=white)](#requirements)
+[![Rust](https://img.shields.io/badge/Rust-built-e86f2a?style=for-the-badge&logo=rust&logoColor=white)](#build-from-source)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=for-the-badge)](LICENSE)
 
-- **CLI** (`ryzen-undervolt.exe`): `set`, `apply`, `list`, `reset`, `show`, `info`, `autostart`
-- **Simple GUI** (`ryzen-undervolt-gui.exe`): offset slider, apply & save, reset, current offsets from the SMU, last-apply table, startup-task toggle
-- Talks directly to the SMU through the [PawnIO](https://pawnio.eu) driver and the official signed `RyzenSMU.bin` module (no custom kernel driver, no WinRing0)
-- Per-generation Curve Optimizer tables for Zen 3 / Zen 4 / Zen 5 desktop CPUs and supported APUs
-- CPU detection via CPUID with generation-specific offset limits and readback support
-- Config saved to `%ProgramData%\ryzen-undervolt\config.conf`, same format as the Linux tool:
+[**⬇️ Download latest release**](https://github.com/CowJuice69/ryzen-undervolt-windows/releases) · [**🐧 Linux version**](https://github.com/CowJuice69/Linux-ryzen-undervolt-utility) · [**☕ Support on Ko-fi**](https://ko-fi.com/cowjuice69)
 
+</div>
+
+---
+
+**ryzen-undervolt** applies a Curve Optimizer offset to your AMD Ryzen CPU directly from the SMU, using the [PawnIO](https://pawnio.eu) driver and the official signed `RyzenSMU.bin` module. No custom kernel driver, no WinRing0, no installer — just two small executables and a config file.
+
+It is the focused alternative to do-it-all tuning suites, and the companion to the [Linux version](https://github.com/CowJuice69/Linux-ryzen-undervolt-utility) (same config format and SMU commands).
+
+> [!IMPORTANT]
+> **Verified on AMD Ryzen 7 5700X3D** (Vermeer, 8 cores, SMU 56.78.0 / `0x00384e00`). Other CPU families use hardware-verified tables from ZenStates-Core/zensmu and are **community-tested at best** — see [Compatibility](#compatibility).
+
+> [!WARNING]
+> Undervolting can cause crashes, corrupted data or failure to boot on an unstable CPU. Start with a small offset, test stability thoroughly, and keep a way to reset (a reboot clears the offsets, or run `ryzen-undervolt reset`). Use at your own risk.
+
+## ✨ Why use it
+
+- **Simple by design** — a slider, Apply & Save, and you are done. No profiles, no telemetry, no background bloat.
+- **CLI and GUI included** — use `ryzen-undervolt-gui.exe` day to day or script `ryzen-undervolt.exe` for automation.
+- **Safe driver path** — talks to the SMU through PawnIO and the signed `RyzenSMU.bin` module (bundled); no custom kernel driver and no WinRing0.
+- **Per-generation support** — Curve Optimizer tables for Zen 3, Zen 4 and Zen 5 desktop CPUs and supported APUs, with CPU detection via CPUID.
+- **Readback where supported** — confirm the SMU actually accepted your offset instead of guessing.
+- **Survives reboots** — optional Task Scheduler task re-applies your saved config at boot as SYSTEM.
+- **Tiny footprint** — two portable executables, no installer and no background services.
+
+## 🚀 Quick start (GUI)
+
+1. **Install [PawnIO](https://pawnio.eu)** and make sure the driver service is running. This is required to reach the SMU.
+2. **Download both files** from the [latest release](https://github.com/CowJuice69/ryzen-undervolt-windows/releases):
+   - `ryzen-undervolt-gui.exe`
+   - `ryzen-undervolt.exe`
+
+   Keep them **in the same folder** — the GUI uses the CLI executable to manage the startup task.
+3. **Double-click `ryzen-undervolt-gui.exe`** and accept the UAC prompt.
+4. **Pick a conservative offset** (for example `-20`), click **Apply & Save**, then verify with **Refresh** and the readback table.
+5. *(Optional)* Turn on **Apply saved config at Windows startup** so the undervolt is re-applied after every reboot.
+
+SMU offsets are runtime settings and reset on reboot. Without the startup task (or `ryzen-undervolt apply`), your CPU returns to stock offsets after a restart.
+
+## 💻 Quick start (CLI)
+
+Open an **elevated** PowerShell or Command Prompt in the folder with the executables:
+
+```powershell
+# Read current offsets from the SMU (read-only)
+ryzen-undervolt list
+
+# Set, apply and save a conservative offset (all physical cores detected automatically)
+ryzen-undervolt set -20
+
+# Apply the saved config (this is what the startup task runs)
+ryzen-undervolt apply
+
+# Show saved config, CPU capabilities and startup-task status
+ryzen-undervolt show
+ryzen-undervolt info
+
+# Reset all offsets to 0 and remove the saved config
+ryzen-undervolt reset
+
+# Manage the optional boot task
+ryzen-undervolt autostart install
+ryzen-undervolt autostart status
+ryzen-undervolt autostart remove
 ```
-offset=-30
-cores=8
-```
 
-SMU offsets are runtime settings and reset on reboot. Enable "Apply saved config at Windows startup" (or `ryzen-undervolt autostart install`) to re-apply them at boot through a Task Scheduler task running as SYSTEM.
+Values below the conservative limit (`-25 mV` on Zen 3, `-35 mV` on Zen 4/5) require confirmation in an interactive terminal, or `--force` in scripts.
 
-## Compatibility
+## 🖥️ GUI tour
+
+| Control | What it does |
+|---|---|
+| **Offset slider** | Choose the Curve Optimizer offset to apply to all selected cores. |
+| **Apply & Save** | Applies the offset to the chosen cores and saves `config.conf`. |
+| **Reset to 0** | Sets offsets back to 0 and removes the saved config. |
+| **Refresh** | Reloads the saved config and re-reads current offsets from the SMU. |
+| **Apply saved config at Windows startup** | Installs or removes the Task Scheduler boot task. |
+| **Last-apply table** | Shows per-core readback after applying. |
+
+The GUI self-elevates via UAC. The CLI must be started from an elevated prompt.
+
+<a id="compatibility"></a>
+
+## 🧩 Compatibility
 
 | Family | Codename (examples) | Support | Offset range | Readback |
 |---|---|---|---|---|
-| Zen 3 desktop | Vermeer (5700X3D, 5800X3D, 5600X, 5800X, 5900X, 5950X), Chagall | ✅ Vermeer verified here; Chagall via community tables | -30..+30 | yes |
+| Zen 3 desktop | Vermeer (5700X3D, 5800X3D, 5600X, 5800X, 5900X, 5950X), Chagall | ✅ Vermeer verified; Chagall via community tables | -30..+30 | yes |
 | Zen 3 APU | Cezanne (5600G, 5700G) | Supported (community tables) | -30..+30 | yes |
 | Zen 3+ APU | Rembrandt (6800H, 6900HX, ...) | Supported (community tables) | -30..+30 | yes |
 | Zen 4 APU | Phoenix (7840U, 8700G, ...), Phoenix 2, Hawk Point | Supported (community tables) | -50..+50 | yes |
@@ -35,16 +108,22 @@ SMU offsets are runtime settings and reset on reboot. Enable "Apply saved config
 | Handheld / console | Van Gogh (Steam Deck), Cyan Skillfish (BC-250) | Supported (community tables) | -30..+30 / -50..0 | no |
 | Zen 1 / Zen 2 / EPYC | Summit Ridge, Pinnacle Ridge, Matisse (3600, 3700X, 3900X), Renoir, Milan, Genoa, Turin, ... | ❌ not supported (no Curve Optimizer or unverified server opcodes) | — | — |
 
-"Community tables" means the mailbox addresses and opcodes come from the hardware-verified capability tables of [ZenStates-Core](https://github.com/irusanov/ZenStates-Core) and [zensmu](https://github.com/brauliobo/zensmu); only Vermeer (Ryzen 7 5700X3D) has been tested with this tool on real hardware. On platforms without readback, offsets are applied without verification.
+**"Community tables"** means the mailbox addresses and opcodes come from the hardware-verified capability tables of [ZenStates-Core](https://github.com/irusanov/ZenStates-Core) and [zensmu](https://github.com/brauliobo/zensmu); only Vermeer (Ryzen 7 5700X3D) has been tested with this tool on real hardware. On platforms without readback, offsets are applied without verification.
 
-## Requirements
+<a id="requirements"></a>
+
+## 📋 Requirements
 
 - Windows 10/11 x64
-- [PawnIO](https://pawnio.eu) installed (the driver service must be running)
-- Administrator privileges (the GUI self-elevates via UAC; the CLI requires an elevated prompt)
-- Supported AMD Ryzen CPU (see table above)
+- [PawnIO](https://pawnio.eu) installed and its driver service running
+- Administrator privileges (the GUI self-elevates via UAC; the CLI needs an elevated prompt)
+- A supported AMD Ryzen CPU (see the table above)
 
-## Build
+<a id="build-from-source"></a>
+
+## 🛠️ Build from source
+
+Requires the Rust toolchain (stable):
 
 ```powershell
 cargo build --release
@@ -55,87 +134,79 @@ Outputs:
 - `target\release\ryzen-undervolt.exe`
 - `target\release\ryzen-undervolt-gui.exe`
 
-Keep both executables in the same folder (the GUI uses the CLI executable for the startup task).
+Keep both executables in the same folder.
 
-## Usage
+Run the tests with `cargo test` (17 unit tests covering CPU classification, capability tables, CPUID decoding, core masks, offset decoding and config parsing/validation).
 
-```powershell
-# Read current offsets from the SMU (read-only)
-ryzen-undervolt list
-
-# Set, apply and save an offset (physical cores detected automatically)
-ryzen-undervolt set -30
-
-# Override the core count
-ryzen-undervolt set -20 -c 6
-
-# Apply the saved config (used by the startup task)
-ryzen-undervolt apply
-
-# Show saved config / CPU + capability + task status
-ryzen-undervolt show
-ryzen-undervolt info
-
-# Reset all offsets to 0 and remove the saved config
-ryzen-undervolt reset
-
-# Manage the startup task
-ryzen-undervolt autostart install
-ryzen-undervolt autostart status
-ryzen-undervolt autostart remove
-```
-
-Offset limits depend on the CPU (`info` shows them). Values below the conservative limit (`-25 mV` on Zen 3, `-35 mV` on Zen 4/5) require a confirmation in an interactive terminal, or `--force` in scripts. `apply` only warns for such saved values.
-
-### GUI
-
-Double-click `ryzen-undervolt-gui.exe` (accept the UAC prompt). Use the slider to pick an offset, then:
-
-- **Apply & Save** — applies to all selected cores and saves the config
-- **Reset to 0** — resets the offsets and removes the saved config
-- **Refresh** — reloads the saved config and re-reads the current offsets
-- **Apply saved config at Windows startup** — installs/removes the boot task
-
-## How it works
+## 🔍 How it works
 
 - `pawnio.rs` opens `\\?\GLOBALROOT\Device\PawnIO`, loads the signed `RyzenSMU.bin` module and executes exported functions through `DeviceIoControl` (the same interface used by UXTU/ZenStates). The global `Access_PCI` mutex is held while talking to the SMU.
 - `caps.rs` holds per-generation capability tables: RSMU/MP1 mailbox addresses, Curve Optimizer opcodes (`get`, `set per-core`, `set all`) with primary/fallback mailboxes, offset bounds and APU vs. desktop core-mask layout.
 - `smu.rs` sends commands to the RSMU or MP1 mailbox with the `ryzen_smu`/ZenStates handshake (wait for RSP != 0, clear RSP, write args, write command, poll RSP, read args back). If the primary opcode is rejected, the fallback mailbox/opcode is tried.
-- Core masks are discovered by probing the read command, so harvested dies (for example a 12-core Ryzen 9 with 6 active slots per CCD) are mapped to their real silicon slots. When the CPU has no readback, sequential masks are used.
+- Core masks are discovered by probing the read command, so harvested dies (for example a 12-core Ryzen 9 with 6 active slots per CCD) map to their real silicon slots. When the CPU has no readback, sequential masks are used.
 - `cpu.rs` uses CPUID (vendor/family/model) and `GetLogicalProcessorInformationEx` (physical core count).
 - `config.rs` / `autostart.rs` handle the config file and the `schtasks` boot task.
 
-## Status
+## ⚙️ Config and startup task
+
+Config is saved to `%ProgramData%\ryzen-undervolt\config.conf`, in the same format as the Linux tool:
+
+```
+offset=-30
+cores=8
+```
+
+The optional startup task runs `ryzen-undervolt.exe apply` as SYSTEM at boot through Task Scheduler. Manage it with the GUI toggle or `ryzen-undervolt autostart <install|remove|status>`.
+
+## ✅ Status
 
 Verified on an AMD Ryzen 7 5700X3D (Vermeer, SMU 56.78.0 / `0x00384e00`):
 
-- `cargo test` (17 unit tests: CPU classification, capability tables, CPUID decoding, core mask, offset decoding, config parsing/validation)
-- CPU detection: `Vermeer (family 0x19, model 0x21, 8 physical cores)` [verified]
+- `cargo test` — 17 unit tests pass
+- CPU detection: `Vermeer (family 0x19, model 0x21, 8 physical cores)`
 - `list` reads per-core offsets from the SMU
 - `set -30` and the GUI **Apply & Save** apply to all 8 cores with `-30 mV` readback and save the config
 - GUI: UAC self-elevation, offset slider, cores selector, current offsets, last-apply results
 - Startup task: after a reboot the saved config is re-applied automatically as SYSTEM
 
-Not verified yet by this project:
+Not yet verified by this project:
 
 - Real hardware runs on any CPU family other than Vermeer (the command tables come from ZenStates-Core/zensmu; treat other families as community-tested)
 - Readback-less APUs (Strix Point/Halo, Van Gogh) and the all-core-only Cyan Skillfish path
 
-If the SMU rejects the commands, check that no other tuning tool (UXTU, Ryzen Master, PBO2 Tuner) is running at the same time.
+## ❓ FAQ and troubleshooting
 
-## Credits & licenses
+**Which offset should I start with?** Start small — `-15` to `-20` on Zen 3 — then test stability (games, benchmarks, a stress test) before going lower. Every chip is different.
+
+**The SMU rejects the commands.** Check that no other tuning tool (UXTU, Ryzen Master, PBO2 Tuner) is running at the same time, and that the PawnIO service is running.
+
+**My PC became unstable after applying an offset.** Reboot — SMU offsets reset to 0 — or boot and run `ryzen-undervolt reset` (or click **Reset to 0** in the GUI). Then try a smaller offset.
+
+**Do my settings survive a reboot?** Not by themselves. SMU offsets are runtime settings; enable **Apply saved config at Windows startup** (or `ryzen-undervolt autostart install`) to re-apply them at boot.
+
+**The GUI will not start or says it needs elevation.** Accept the UAC prompt; if it is dismissed, the GUI cannot access the SMU. The CLI must also be run from an Administrator prompt.
+
+**The GUI cannot find the CLI.** Keep `ryzen-undervolt.exe` and `ryzen-undervolt-gui.exe` in the same folder.
+
+**Readback says "applied (no readback)" or does not match.** Some APUs and handhelds cannot read offsets back. When readback is supported but differs from the requested value, the CPU likely clamped the offset in hardware.
+
+**Is this an official AMD tool?** No. It is an independent open-source project using community-documented SMU interfaces. Use at your own risk.
+
+## 🙏 Credits & licenses
 
 - [PawnIO](https://github.com/namazso/PawnIO) by namazso — driver used for hardware access
 - [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) — `RyzenSMU.bin` module (LGPL-2.1-or-later, see `licenses/PawnIO-Modules-COPYING.txt`), taken from release 0.2.12
 - Curve Optimizer command tables from [irusanov/ZenStates-Core](https://github.com/irusanov/ZenStates-Core) and [brauliobo/zensmu](https://github.com/brauliobo/zensmu)
 - Command IDs and core-mask encoding also match [svenlange2/Ryzen-5800x3d-linux-undervolting](https://github.com/svenlange2/Ryzen-5800x3d-linux-undervolting) and the Linux `ryzen_smu` driver
 
-## Support
+## 📄 License
+
+MIT (project code). The bundled `RyzenSMU.bin` module is LGPL-2.1-or-later.
+
+<div align="center">
 
 If this tool is useful to you, you can support development on Ko-fi:
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/cowjuice69)
 
-## License
-
-MIT (project code). Bundled `RyzenSMU.bin` is LGPL-2.1-or-later.
+</div>
