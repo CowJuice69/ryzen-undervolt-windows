@@ -30,7 +30,7 @@ Rust edition 2021, Windows x64. Dependencies: `windows-sys 0.101` (Win32 Foundat
 ## Commands
 
 ```powershell
-cargo test --locked          # 26 unit tests: CPU classification, capability tables, CPUID decoding, core masks, offset decoding, config parsing/validation, task XML generation/encoding, apply argument parsing (no hardware/PawnIO needed)
+cargo test --locked          # 27 unit tests: CPU classification, capability tables, CPUID decoding, core masks, offset decoding, config parsing/validation, task XML generation/encoding, apply argument parsing (no hardware/PawnIO needed)
 cargo build --release --locked   # target\release\ryzen-undervolt.exe + target\release\ryzen-undervolt-gui.exe (keep both in the same folder)
 ```
 

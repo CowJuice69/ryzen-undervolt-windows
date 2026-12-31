@@ -136,7 +136,7 @@ Outputs:
 
 Keep both executables in the same folder.
 
-Run the tests with `cargo test` (26 unit tests covering CPU classification, capability tables, CPUID decoding, core masks, offset decoding, config parsing/validation, task XML generation/encoding and `apply` argument parsing).
+Run the tests with `cargo test` (27 unit tests covering CPU classification, capability tables, CPUID decoding, core masks, offset decoding, config parsing/validation, task XML generation/encoding and `apply` argument parsing).
 
 ## 🔍 How it works
 
@@ -167,7 +167,7 @@ Both tasks ignore new instances, run on battery, and have a 10-minute execution 
 
 Verified on an AMD Ryzen 7 5700X3D (Vermeer, SMU 56.78.0 / `0x00384e00`):
 
-- `cargo test` — 26 unit tests pass
+- `cargo test` — 27 unit tests pass
 - CPU detection: `Vermeer (family 0x19, model 0x21, 8 physical cores)`
 - `list` reads per-core offsets from the SMU
 - `set -30` and the GUI **Apply & Save** apply to all 8 cores with `-30 mV` readback and save the config

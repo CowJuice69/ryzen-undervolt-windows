@@ -41,9 +41,31 @@ fn schtasks(args: &[&str]) -> Result<Output, String> {
         .map_err(|err| format!("failed to run schtasks: {err}"))
 }
 
-fn is_missing_error(err: &str) -> bool {
+fn is_missing_text(err: &str) -> bool {
     let lower = err.to_lowercase();
     lower.contains("cannot find") || lower.contains("does not exist")
+}
+
+/// Task definitions live in `%SystemRoot%\System32\Tasks\<name>`. `Ok(())` means
+/// the file exists; `Err(kind)` carries the metadata error kind.
+fn probe_task_file(name: &str) -> Result<(), std::io::ErrorKind> {
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let path = root.join("System32").join("Tasks").join(name);
+    match std::fs::metadata(path) {
+        Ok(_) => Ok(()),
+        Err(err) => Err(err.kind()),
+    }
+}
+
+/// Decide whether a failed `schtasks` call means the task does not exist.
+/// The English text is a positive signal, but `schtasks` is localized, so the
+/// task definition file is the language-independent check: only `NotFound`
+/// counts as missing; an existing file, `PermissionDenied` or any other error
+/// does not.
+fn task_is_missing(stderr: &str, task_file: Result<(), std::io::ErrorKind>) -> bool {
+    is_missing_text(stderr) || matches!(task_file, Err(std::io::ErrorKind::NotFound))
 }
 
 fn query_named(name: &str) -> TaskState {
@@ -51,7 +73,7 @@ fn query_named(name: &str) -> TaskState {
         Ok(out) if out.status.success() => TaskState::Installed,
         Ok(out) => {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            if is_missing_error(&err) {
+            if task_is_missing(&err, probe_task_file(name)) {
                 TaskState::Missing
             } else {
                 TaskState::Unknown(err)
@@ -275,7 +297,7 @@ fn delete_task(name: &str) -> Result<(), String> {
         return Ok(());
     }
     let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    if is_missing_error(&err) {
+    if task_is_missing(&err, probe_task_file(name)) {
         Ok(())
     } else {
         Err(format!("failed to delete task '{name}': {err}"))
@@ -421,6 +443,39 @@ mod tests {
             // Every ASCII character is stored low byte first.
             assert_eq!(&bytes[2..6], &[b'<', 0, b'?', 0]);
         }
+    }
+
+    #[test]
+    fn task_is_missing_uses_text_and_task_file_probe() {
+        use std::io::ErrorKind;
+        // English schtasks messages are a positive signal.
+        assert!(task_is_missing(
+            "ERROR: The system cannot find the file specified.",
+            Err(ErrorKind::PermissionDenied)
+        ));
+        assert!(task_is_missing(
+            "ERROR: The specified task does not exist.",
+            Ok(())
+        ));
+        // Foreign text with no task file: missing regardless of language.
+        assert!(task_is_missing(
+            "FEHLER: Die Datei wurde nicht gefunden.",
+            Err(ErrorKind::NotFound)
+        ));
+        // Foreign text but the task file exists, or cannot be inspected:
+        // not missing, so the caller reports/keeps the error.
+        assert!(!task_is_missing(
+            "FEHLER: Zugriff verweigert.",
+            Ok(())
+        ));
+        assert!(!task_is_missing(
+            "FEHLER: Zugriff verweigert.",
+            Err(ErrorKind::PermissionDenied)
+        ));
+        assert!(!task_is_missing(
+            "FEHLER: Zugriff verweigert.",
+            Err(ErrorKind::Other)
+        ));
     }
 
     #[test]
