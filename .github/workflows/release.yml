@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tag against Cargo.toml and release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          if [ "v${version}" != "${TAG}" ]; then
+            echo "Tag ${TAG} does not match Cargo.toml version ${version}" >&2
+            exit 1
+          fi
+          if [ ! -f "docs/releases/${TAG}.md" ]; then
+            echo "Missing release notes: docs/releases/${TAG}.md" >&2
+            exit 1
+          fi
+          echo "Tag ${TAG} matches version ${version}; release notes found."
+
+  build:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run unit tests
+        run: cargo test --locked
+      - name: Build release binaries
+        run: cargo build --release --locked
+      - name: Stage assets and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp target/release/ryzen-undervolt.exe dist/
+          cp target/release/ryzen-undervolt-gui.exe dist/
+          cd dist
+          sha256sum ryzen-undervolt.exe ryzen-undervolt-gui.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist
+      - name: Create pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "docs/releases/${TAG}.md" ]; then
+            echo "Missing release notes: docs/releases/${TAG}.md" >&2
+            exit 1
+          fi
+          gh release create "${TAG}" \
+            dist/ryzen-undervolt.exe \
+            dist/ryzen-undervolt-gui.exe \
+            dist/SHA256SUMS.txt \
+            --title "ryzen-undervolt ${TAG}" \
+            --notes-file "docs/releases/${TAG}.md" \
+            --prerelease

@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository.
 
 ## Project
 
-**ryzen-undervolt** is a tiny Windows CLI + GUI that applies AMD Ryzen PBO Curve Optimizer offsets directly through the SMU, using the **PawnIO** driver and the official signed **`RyzenSMU.bin`** module. No custom kernel driver, no WinRing0, no installer, no background service. Repository: `https://github.com/CowJuice69/ryzen-undervolt-windows` (owner `CowJuice69`, default branch `main`). License: MIT. Version: `0.2.0` (`Cargo.toml`). Companion Linux tool: `https://github.com/CowJuice69/Linux-ryzen-undervolt-utility` (same config format and SMU commands).
+**ryzen-undervolt** is a tiny Windows CLI + GUI that applies AMD Ryzen PBO Curve Optimizer offsets directly through the SMU, using the **PawnIO** driver and the official signed **`RyzenSMU.bin`** module. No custom kernel driver, no WinRing0, no installer, no background service. Repository: `https://github.com/CowJuice69/ryzen-undervolt-windows` (owner `CowJuice69`, default branch `main`). License: MIT. Version: `0.3.0` (`Cargo.toml`). Companion Linux tool: `https://github.com/CowJuice69/Linux-ryzen-undervolt-utility` (same config format and SMU commands).
 
 Verified hardware: AMD Ryzen 7 5700X3D (Vermeer, 8 cores, SMU 56.78.0 / `0x00384e00`). Other families use hardware-verified tables from ZenStates-Core/zensmu and are community-tested at best — see README "Compatibility". Undervolting can crash/corrupt data; keep safety guards and clear warnings.
 
