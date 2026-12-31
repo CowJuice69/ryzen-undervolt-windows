@@ -4,7 +4,7 @@ use std::process::exit;
 use ryzen_undervolt::config::{self, Config};
 use ryzen_undervolt::cpu::{self, CpuInfo};
 use ryzen_undervolt::smu::{CoreResult, Smu, MAX_CORES};
-use ryzen_undervolt::{autostart, bootguard, win};
+use ryzen_undervolt::{autostart, bootguard, update, win};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -485,6 +485,23 @@ fn cmd_autostart(args: &[String]) {
     }
 }
 
+fn cmd_check_update(args: &[String]) {
+    if !args.is_empty() {
+        fail("usage: ryzen-undervolt check-update");
+    }
+    match update::check_for_update(&update::current_version()) {
+        Ok(Some(release)) => {
+            println!("New version available: {}", release.label());
+            println!("Release page: {}", release.url());
+            println!("Nothing was downloaded or installed; update by hand when convenient.");
+        }
+        Ok(None) => println!(
+            "ryzen-undervolt {VERSION} is up to date (no newer release found)."
+        ),
+        Err(err) => fail(&format!("could not check for updates: {err}")),
+    }
+}
+
 fn print_help() {
     println!(
         "ryzen-undervolt {VERSION}
@@ -498,6 +515,7 @@ USAGE:
   ryzen-undervolt show                                  Show the saved config
   ryzen-undervolt info                                  Show CPU, config and startup-task status
   ryzen-undervolt autostart <install|remove|status>     Manage the boot/resume tasks (run 'apply' as SYSTEM)
+  ryzen-undervolt check-update                          Check GitHub Releases for a newer version (no admin needed)
   ryzen-undervolt --version
 
 Supported CPUs:
@@ -537,6 +555,7 @@ fn main() {
         "show" => cmd_show(),
         "info" => cmd_info(),
         "autostart" => cmd_autostart(&args[1..]),
+        "check-update" => cmd_check_update(&args[1..]),
         other => fail(&format!("unknown command: {other} (try --help)")),
     }
 }

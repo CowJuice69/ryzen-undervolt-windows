@@ -1,12 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
 
 use eframe::egui;
 use ryzen_undervolt::caps::PlatformCaps;
 use ryzen_undervolt::config::{self, Config};
 use ryzen_undervolt::cpu::{self, Support};
 use ryzen_undervolt::smu::{CoreResult, Smu, MODULE_CODENAME_VERMEER};
+use ryzen_undervolt::update::{self, LatestRelease, UpdateError};
 use ryzen_undervolt::{autostart, bootguard, win};
 
 // Palette
@@ -112,7 +114,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             setup_style(&cc.egui_ctx);
-            Ok(Box::new(App::new()))
+            Ok(Box::new(App::new(cc.egui_ctx.clone())))
         }),
     )
 }
@@ -161,7 +163,19 @@ enum BannerKind {
     Error,
 }
 
+enum UpdateUi {
+    /// Checking, or the check is switched off.
+    Idle,
+    /// The check finished and the running version is current.
+    UpToDate,
+    /// A newer release passed validation.
+    Available(LatestRelease),
+    /// The automatic check failed; automatic failures are silent.
+    Failed,
+}
+
 struct App {
+    ctx: egui::Context,
     cpu: cpu::CpuInfo,
     caps: Option<PlatformCaps>,
     smu: Option<Smu>,
@@ -174,10 +188,13 @@ struct App {
     results: Vec<CoreResult>,
     message: Option<(BannerKind, String)>,
     autostart_installed: bool,
+    update_check: bool,
+    update_rx: Option<Receiver<Result<Option<LatestRelease>, UpdateError>>>,
+    update_state: UpdateUi,
 }
 
 impl App {
-    fn new() -> Self {
+    fn new(ctx: egui::Context) -> Self {
         let cpu = cpu::detect();
         let config_path = config::config_path();
         let caps = cpu.caps;
@@ -246,7 +263,9 @@ impl App {
             },
         };
 
+        let update_check = update::load_update_check_setting(&update::settings_path());
         let mut app = App {
+            ctx,
             cpu,
             caps,
             smu,
@@ -259,9 +278,73 @@ impl App {
             results: Vec::new(),
             message,
             autostart_installed: autostart::is_installed(),
+            update_check,
+            update_rx: None,
+            update_state: UpdateUi::Idle,
         };
         app.refresh_current();
+        if app.update_check {
+            app.start_update_check();
+        }
         app
+    }
+
+    /// Starts one update check on a background thread. It never blocks the
+    /// GUI; the egui context wakes the UI when the result arrives.
+    fn start_update_check(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        let ctx = self.ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("update-check".to_string())
+            .spawn(move || {
+                let outcome = update::check_for_update(&update::current_version());
+                let _ = tx.send(outcome);
+                ctx.request_repaint();
+            });
+        if spawned.is_ok() {
+            self.update_rx = Some(rx);
+            self.update_state = UpdateUi::Idle;
+        } else {
+            self.update_rx = None;
+            self.update_state = UpdateUi::Failed;
+        }
+    }
+
+    fn poll_update_check(&mut self) {
+        let Some(rx) = &self.update_rx else {
+            return;
+        };
+        let outcome = match rx.try_recv() {
+            Ok(outcome) => Some(outcome),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(UpdateError::InvalidResponse)),
+        };
+        if let Some(outcome) = outcome {
+            self.update_rx = None;
+            self.update_state = match outcome {
+                Ok(Some(release)) => UpdateUi::Available(release),
+                Ok(None) => UpdateUi::UpToDate,
+                Err(_) => UpdateUi::Failed,
+            };
+        }
+    }
+
+    fn set_update_check(&mut self, enabled: bool) {
+        if self.update_check == enabled {
+            return;
+        }
+        self.update_check = enabled;
+        if let Err(err) = update::save_update_check_setting(&update::settings_path(), enabled) {
+            self.message = Some((
+                BannerKind::Error,
+                format!("Cannot save the update-check setting: {err}"),
+            ));
+        }
+        self.update_rx = None;
+        self.update_state = UpdateUi::Idle;
+        if enabled {
+            self.start_update_check();
+        }
     }
 
     fn available_cores(&self) -> usize {
@@ -454,6 +537,75 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                 pill(ui, concat!("v", env!("CARGO_PKG_VERSION")), MUTED, TILE);
             });
+        });
+    }
+
+    /// Small notice line: a version label and a button that opens the release
+    /// page through explorer.exe (never a browser started with admin rights).
+    /// The link is always shown as copyable text as a fallback.
+    fn update_notice(&mut self, ui: &mut egui::Ui) {
+        if !self.update_check {
+            return;
+        }
+        let (label, url) = match &self.update_state {
+            UpdateUi::Available(release) => (release.label(), release.url()),
+            _ => return,
+        };
+        let mut open_failed = false;
+        egui::Frame::new()
+            .fill(BLUE_BG)
+            .stroke(egui::Stroke::new(1.0, BLUE.gamma_multiply(0.4)))
+            .corner_radius(10)
+            .inner_margin(egui::Margin::symmetric(12, 7))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Update available: {label}"))
+                            .color(TEXT)
+                            .size(13.0)
+                            .strong(),
+                    );
+                    if ui.small_button("Open release page").clicked() {
+                        open_failed = !update::open_release_page(&url);
+                    }
+                });
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&url)
+                            .color(BLUE)
+                            .size(11.0)
+                            .monospace(),
+                    )
+                    .selectable(true)
+                    .wrap(),
+                );
+            });
+        if open_failed {
+            self.message = Some((
+                BannerKind::Error,
+                format!("Could not open the release page. Copy this link instead: {url}"),
+            ));
+        }
+    }
+
+    fn footer(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(2.0);
+        let mut update_enabled = self.update_check;
+        if ui
+            .checkbox(&mut update_enabled, "Check for newer versions on startup")
+            .changed()
+        {
+            self.set_update_check(update_enabled);
+        }
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("CONFIG").color(MUTED).size(11.5).strong());
+            ui.label(
+                egui::RichText::new(self.config_path.display().to_string())
+                    .color(MUTED)
+                    .size(11.5)
+                    .monospace(),
+            );
         });
     }
 
@@ -748,8 +900,14 @@ impl App {
     }
 
     fn content(&mut self, ui: &mut egui::Ui) {
+        self.poll_update_check();
         self.header(ui);
         ui.add_space(4.0);
+        let show_update = self.update_check && matches!(self.update_state, UpdateUi::Available(_));
+        self.update_notice(ui);
+        if show_update {
+            ui.add_space(4.0);
+        }
 
         if let Some(err) = &self.open_error {
             banner(ui, err, BannerKind::Error);
@@ -764,6 +922,7 @@ impl App {
                 );
             });
             self.info_card(ui);
+            self.footer(ui);
             return;
         }
 
@@ -777,17 +936,7 @@ impl App {
 
         self.current_offsets_card(ui);
         self.results_card(ui);
-
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("CONFIG").color(MUTED).size(11.5).strong());
-            ui.label(
-                egui::RichText::new(self.config_path.display().to_string())
-                    .color(MUTED)
-                    .size(11.5)
-                    .monospace(),
-            );
-        });
+        self.footer(ui);
     }
 }
 

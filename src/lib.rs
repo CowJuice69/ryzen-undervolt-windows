@@ -12,6 +12,7 @@ pub mod cpu;
 pub mod error;
 pub mod pawnio;
 pub mod smu;
+pub mod update;
 pub mod win;
 
 pub use error::Error;
