@@ -136,7 +136,7 @@ Outputs:
 
 Keep both executables in the same folder.
 
-Run the tests with `cargo test` (17 unit tests covering CPU classification, capability tables, CPUID decoding, core masks, offset decoding and config parsing/validation).
+Run the tests with `cargo test` (19 unit tests covering CPU classification, capability tables, CPUID decoding, core masks, offset decoding and config parsing/validation).
 
 ## 🔍 How it works
 
@@ -156,13 +156,13 @@ offset=-30
 cores=8
 ```
 
-The optional startup task runs `ryzen-undervolt.exe apply` as SYSTEM at boot through Task Scheduler. Manage it with the GUI toggle or `ryzen-undervolt autostart <install|remove|status>`.
+The optional startup task runs `ryzen-undervolt.exe apply --boot` as SYSTEM through Task Scheduler. It uses a copy in `%ProgramFiles%\ryzen-undervolt`, so other programs cannot replace it; opening the GUI updates that copy (with the CLI, run `autostart install` again). If Windows does not stay up for two minutes on two boots in a row, the task stops applying the offset until you apply one again. Manage it with the GUI toggle or `ryzen-undervolt autostart <install|remove|status>`.
 
 ## ✅ Status
 
 Verified on an AMD Ryzen 7 5700X3D (Vermeer, SMU 56.78.0 / `0x00384e00`):
 
-- `cargo test` — 17 unit tests pass
+- `cargo test` — 19 unit tests pass
 - CPU detection: `Vermeer (family 0x19, model 0x21, 8 physical cores)`
 - `list` reads per-core offsets from the SMU
 - `set -30` and the GUI **Apply & Save** apply to all 8 cores with `-30 mV` readback and save the config
@@ -180,7 +180,7 @@ Not yet verified by this project:
 
 **The SMU rejects the commands.** Check that no other tuning tool (UXTU, Ryzen Master, PBO2 Tuner) is running at the same time, and that the PawnIO service is running.
 
-**My PC became unstable after applying an offset.** Reboot — SMU offsets reset to 0 — or boot and run `ryzen-undervolt reset` (or click **Reset to 0** in the GUI). Then try a smaller offset.
+**My PC became unstable after applying an offset.** Run `ryzen-undervolt reset` (or click **Reset to 0** in the GUI), then try a smaller offset. A reboot also clears the offsets, but the startup task applies the saved one again; it pauses itself after two failed boots in a row.
 
 **Do my settings survive a reboot?** Not by themselves. SMU offsets are runtime settings; enable **Apply saved config at Windows startup** (or `ryzen-undervolt autostart install`) to re-apply them at boot.
 

@@ -20,7 +20,8 @@ Rust edition 2021, Windows x64. Dependencies: `windows-sys 0.101` (Win32 Foundat
 | `src/smu.rs` | Sends RSMU/MP1 mailbox commands with the `ryzen_smu`/ZenStates handshake (wait for RSP != 0, clear RSP, write args, write command, poll RSP, read args); falls back to the alternate mailbox/opcode if rejected; core-mask discovery via probing, sequential masks when readback is absent. |
 | `src/cpu.rs` | CPUID vendor/family/model + `GetLogicalProcessorInformationEx` physical core count → family/capability selection. |
 | `src/config.rs` | Config file `%ProgramData%\ryzen-undervolt\config.conf` in the same format as the Linux tool (`offset=-30`, `cores=8`). |
-| `src/autostart.rs` | Optional Task Scheduler boot task running `ryzen-undervolt.exe apply` as SYSTEM via `schtasks`. |
+| `src/autostart.rs` | Optional Task Scheduler boot task running `apply --boot` as SYSTEM via `schtasks`, from an admin-only copy in Program Files. |
+| `src/bootguard.rs` | Counts unfinished boots and pauses the startup apply after two in a row. |
 | `src/bin/ryzen-undervolt.rs` | CLI: `set`, `apply`, `list` (read-only), `show`, `reset`, `autostart install|status|remove`. |
 | `src/bin/ryzen-undervolt-gui.rs` | eframe GUI: slider, Apply & Save, startup toggle, status/readback, footer. |
 | `modules/RyzenSMU.bin` | Signed PawnIO module (LGPL-2.1-or-later; see `licenses/PawnIO-Modules-COPYING.txt`). Must stay byte-identical to upstream. |
@@ -29,7 +30,7 @@ Rust edition 2021, Windows x64. Dependencies: `windows-sys 0.101` (Win32 Foundat
 ## Commands
 
 ```powershell
-cargo test --locked          # 17 unit tests: CPU classification, capability tables, CPUID decoding, core masks, offset decoding, config parsing/validation (no hardware/PawnIO needed)
+cargo test --locked          # 19 unit tests: CPU classification, capability tables, CPUID decoding, core masks, offset decoding, config parsing/validation (no hardware/PawnIO needed)
 cargo build --release --locked   # target\release\ryzen-undervolt.exe + target\release\ryzen-undervolt-gui.exe (keep both in the same folder)
 ```
 

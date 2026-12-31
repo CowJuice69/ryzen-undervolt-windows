@@ -4,7 +4,7 @@ use std::process::exit;
 use ryzen_undervolt::config::{self, Config};
 use ryzen_undervolt::cpu::{self, CpuInfo};
 use ryzen_undervolt::smu::{CoreResult, Smu, MAX_CORES};
-use ryzen_undervolt::{autostart, win};
+use ryzen_undervolt::{autostart, bootguard, win};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -94,6 +94,13 @@ fn parse_set_args(args: &[String]) -> (i32, Option<usize>, bool) {
     (offset, cores, force)
 }
 
+/// Returns (force, boot).
+fn parse_apply_args(args: &[String]) -> (bool, bool) {
+    let boot = args.iter().any(|arg| arg == "--boot");
+    let rest: Vec<String> = args.iter().filter(|arg| *arg != "--boot").cloned().collect();
+    (parse_force_flag(&rest), boot)
+}
+
 fn parse_force_flag(args: &[String]) -> bool {
     let mut force = false;
     for arg in args {
@@ -165,11 +172,17 @@ fn cmd_set(args: &[String]) {
         Err(err) => fail(&err.to_string()),
     };
     print_results(&results);
+    if !results.iter().any(|r| r.ok) {
+        fail("no core accepted the offset; config was not saved");
+    }
 
     let path = config::config_path();
     let config = Config { offset, cores };
     match config::save(&path, &config) {
-        Ok(()) => println!("Saved to {}", path.display()),
+        Ok(()) => {
+            bootguard::clear(&path);
+            println!("Saved to {}", path.display());
+        }
         Err(err) => fail(&format!("failed to save config: {err}")),
     }
 
@@ -179,7 +192,7 @@ fn cmd_set(args: &[String]) {
 }
 
 fn cmd_apply(args: &[String]) {
-    let force = parse_force_flag(args);
+    let (force, boot) = parse_apply_args(args);
     let info = check_cpu();
     let Some(caps) = info.caps else {
         fail("Curve Optimizer is not supported on this CPU");
@@ -198,6 +211,13 @@ fn cmd_apply(args: &[String]) {
         Err(err) => fail(&err),
     };
 
+    if boot && bootguard::is_blocked(&path) {
+        fail(&format!(
+            "Windows did not stay up after the last {} boots with this offset; not applying it. Run 'ryzen-undervolt set' with a smaller offset",
+            bootguard::MAX_ATTEMPTS
+        ));
+    }
+
     if config.offset < caps.soft_min && !force {
         warn(&format!(
             "saved offset {} mV is below the conservative limit of {} mV for {} (continuing; the config was saved explicitly)",
@@ -210,11 +230,23 @@ fn cmd_apply(args: &[String]) {
         Err(err) => fail(&err.to_string()),
     };
 
+    if boot {
+        if let Err(err) = bootguard::begin(&path) {
+            fail(&format!("cannot record the boot attempt, not applying: {err}"));
+        }
+    }
+
     println!(
         "Applying saved config: {} mV to {} cores ({})...",
         config.offset, config.cores, info.codename
     );
-    let results = match smu.apply_offset(config.offset, config.cores) {
+    let results = smu.apply_offset(config.offset, config.cores);
+    drop(smu);
+    if boot {
+        std::thread::sleep(bootguard::STABLE_AFTER);
+        bootguard::clear(&path);
+    }
+    let results = match results {
         Ok(results) => results,
         Err(err) => fail(&err.to_string()),
     };
@@ -272,6 +304,7 @@ fn cmd_reset(args: &[String]) {
     println!("All offsets reset to 0");
 
     let path = config::config_path();
+    bootguard::clear(&path);
     if path.exists() {
         if let Err(err) = config::remove(&path) {
             fail(&format!(
@@ -323,6 +356,9 @@ fn cmd_info() {
         }
     };
     println!("Startup:    {startup}");
+    if bootguard::is_blocked(&path) {
+        println!("            paused: the saved offset kept crashing at boot; run 'set' again to resume");
+    }
 }
 
 fn cmd_show() {
@@ -363,9 +399,9 @@ fn cmd_autostart(args: &[String]) {
             };
             match autostart::install(&exe) {
                 Ok(()) => println!(
-                    "Startup task '{}' installed (runs '{}' apply as SYSTEM at boot)",
+                    "Startup task '{}' installed (runs '{}' apply --boot as SYSTEM)",
                     autostart::TASK_NAME,
-                    exe.display()
+                    autostart::installed_cli_path().display()
                 ),
                 Err(err) => fail(&err),
             }

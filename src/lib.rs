@@ -5,6 +5,7 @@
 //! commands for Ryzen 5000 / 7000 / 9000 desktop and APU families.
 
 pub mod autostart;
+pub mod bootguard;
 pub mod caps;
 pub mod config;
 pub mod cpu;

@@ -7,7 +7,7 @@ use ryzen_undervolt::caps::PlatformCaps;
 use ryzen_undervolt::config::{self, Config};
 use ryzen_undervolt::cpu::{self, Support};
 use ryzen_undervolt::smu::{CoreResult, Smu, MODULE_CODENAME_VERMEER};
-use ryzen_undervolt::{autostart, win};
+use ryzen_undervolt::{autostart, bootguard, win};
 
 // Palette
 const BG: egui::Color32 = egui::Color32::from_rgb(15, 17, 23);
@@ -200,6 +200,19 @@ impl App {
             }
         }
 
+        if bootguard::is_blocked(&config_path) {
+            message = Some((
+                BannerKind::Error,
+                "Startup apply is paused: Windows did not stay up with the saved offset. Apply a smaller offset to resume."
+                    .to_string(),
+            ));
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Err(err) = autostart::refresh(&exe.with_file_name("ryzen-undervolt.exe")) {
+                message = Some((BannerKind::Error, format!("Cannot update the startup task: {err}")));
+            }
+        }
+
         let (smu, smu_info, open_error) = match caps {
             None => (
                 None,
@@ -306,7 +319,11 @@ impl App {
                 offset: self.offset,
                 cores,
             };
-            match config::save(&self.config_path, &config) {
+            let saved = config::save(&self.config_path, &config);
+            if saved.is_ok() {
+                bootguard::clear(&self.config_path);
+            }
+            match saved {
                 Ok(()) if all_ok && has_readback => {
                     self.message = Some((
                         BannerKind::Success,
@@ -353,6 +370,7 @@ impl App {
         };
         match smu.reset_all_offsets() {
             Ok(()) => {
+                bootguard::clear(&self.config_path);
                 let mut text = "All offsets reset to 0.".to_string();
                 if self.config_path.exists() {
                     match config::remove(&self.config_path) {
@@ -514,8 +532,8 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new(format!(
-                        "Typical range: {} to {} mV. Start conservative and test stability.",
-                        caps.min, caps.soft_min
+                        "Typical range: -10 to {} mV. Start conservative and test stability.",
+                        caps.soft_min
                     ))
                     .size(12.0)
                     .color(MUTED),
