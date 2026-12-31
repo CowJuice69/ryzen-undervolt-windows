@@ -32,7 +32,7 @@ It is the focused alternative to do-it-all tuning suites, and the companion to t
 - **Safe driver path** — talks to the SMU through PawnIO and the signed `RyzenSMU.bin` module (bundled); no custom kernel driver and no WinRing0.
 - **Per-generation support** — Curve Optimizer tables for Zen 3, Zen 4 and Zen 5 desktop CPUs and supported APUs, with CPU detection via CPUID.
 - **Readback where supported** — confirm the SMU actually accepted your offset instead of guessing.
-- **Survives reboots** — optional Task Scheduler task re-applies your saved config at boot as SYSTEM.
+- **Survives reboots, sleep and hibernation** — optional Task Scheduler tasks re-apply your saved config as SYSTEM after boot (including Fast Startup) and after sleep/hibernation.
 - **Tiny footprint** — two portable executables, no installer and no background services.
 
 ## 🚀 Quick start (GUI)
@@ -45,9 +45,9 @@ It is the focused alternative to do-it-all tuning suites, and the companion to t
    Keep them **in the same folder** — the GUI uses the CLI executable to manage the startup task.
 3. **Double-click `ryzen-undervolt-gui.exe`** and accept the UAC prompt.
 4. **Pick a conservative offset** (for example `-20`), click **Apply & Save**, then verify with **Refresh** and the readback table.
-5. *(Optional)* Turn on **Apply saved config at Windows startup** so the undervolt is re-applied after every reboot.
+5. *(Optional)* Turn on **Apply saved config at Windows startup** so the undervolt is re-applied after every reboot, wake from sleep or hibernation.
 
-SMU offsets are runtime settings and reset on reboot. Without the startup task (or `ryzen-undervolt apply`), your CPU returns to stock offsets after a restart.
+SMU offsets are runtime settings and reset on reboot, sleep and hibernation. Without the startup tasks (or `ryzen-undervolt apply`), your CPU returns to stock offsets after a restart or resume.
 
 ## 💻 Quick start (CLI)
 
@@ -60,7 +60,7 @@ ryzen-undervolt list
 # Set, apply and save a conservative offset (all physical cores detected automatically)
 ryzen-undervolt set -20
 
-# Apply the saved config (this is what the startup task runs)
+# Apply the saved config (this is what the startup tasks run)
 ryzen-undervolt apply
 
 # Show saved config, CPU capabilities and startup-task status
@@ -70,7 +70,7 @@ ryzen-undervolt info
 # Reset all offsets to 0 and remove the saved config
 ryzen-undervolt reset
 
-# Manage the optional boot task
+# Manage the optional boot and resume tasks
 ryzen-undervolt autostart install
 ryzen-undervolt autostart status
 ryzen-undervolt autostart remove
@@ -86,7 +86,7 @@ Values below the conservative limit (`-25 mV` on Zen 3, `-35 mV` on Zen 4/5) req
 | **Apply & Save** | Applies the offset to the chosen cores and saves `config.conf`. |
 | **Reset to 0** | Sets offsets back to 0 and removes the saved config. |
 | **Refresh** | Reloads the saved config and re-reads current offsets from the SMU. |
-| **Apply saved config at Windows startup** | Installs or removes the Task Scheduler boot task. |
+| **Apply saved config at Windows startup** | Installs or removes the Task Scheduler tasks (at boot and after sleep/hibernation). |
 | **Last-apply table** | Shows per-core readback after applying. |
 
 The GUI self-elevates via UAC. The CLI must be started from an elevated prompt.
@@ -136,7 +136,7 @@ Outputs:
 
 Keep both executables in the same folder.
 
-Run the tests with `cargo test` (19 unit tests covering CPU classification, capability tables, CPUID decoding, core masks, offset decoding and config parsing/validation).
+Run the tests with `cargo test` (26 unit tests covering CPU classification, capability tables, CPUID decoding, core masks, offset decoding, config parsing/validation, task XML generation/encoding and `apply` argument parsing).
 
 ## 🔍 How it works
 
@@ -145,7 +145,7 @@ Run the tests with `cargo test` (19 unit tests covering CPU classification, capa
 - `smu.rs` sends commands to the RSMU or MP1 mailbox with the `ryzen_smu`/ZenStates handshake (wait for RSP != 0, clear RSP, write args, write command, poll RSP, read args back). If the primary opcode is rejected, the fallback mailbox/opcode is tried.
 - Core masks are discovered by probing the read command, so harvested dies (for example a 12-core Ryzen 9 with 6 active slots per CCD) map to their real silicon slots. When the CPU has no readback, sequential masks are used.
 - `cpu.rs` uses CPUID (vendor/family/model) and `GetLogicalProcessorInformationEx` (physical core count).
-- `config.rs` / `autostart.rs` handle the config file and the `schtasks` boot task.
+- `config.rs` / `autostart.rs` handle the config file and the `schtasks` boot and resume tasks (defined as Task Scheduler XML).
 
 ## ⚙️ Config and startup task
 
@@ -156,13 +156,18 @@ offset=-30
 cores=8
 ```
 
-The optional startup task runs `ryzen-undervolt.exe apply --boot` as SYSTEM through Task Scheduler. It uses a copy in `%ProgramFiles%\ryzen-undervolt`, so other programs cannot replace it; opening the GUI updates that copy (with the CLI, run `autostart install` again). If Windows does not stay up for two minutes on two boots in a row, the task stops applying the offset until you apply one again. Manage it with the GUI toggle or `ryzen-undervolt autostart <install|remove|status>`.
+The optional startup tasks run the CLI copy in `%ProgramFiles%\ryzen-undervolt` as SYSTEM (`S-1-5-18`, highest privileges) through Task Scheduler, so other programs cannot replace it. Opening the GUI updates that copy and repairs incomplete installations (with the CLI, run `autostart install` again). Two tasks are installed as Task Scheduler XML:
+
+- **`ryzen-undervolt`** runs `apply --boot` on every boot (`BootTrigger` plus the `Microsoft-Windows-Kernel-Boot` event 27, which is also logged for Fast Startup boots).
+- **`ryzen-undervolt-resume`** runs `apply --resume` when Windows resumes from sleep or hibernation (`Microsoft-Windows-Power-Troubleshooter` event 1).
+
+Both tasks ignore new instances, run on battery, and have a 10-minute execution limit. If Windows does not stay up for two minutes on two boots in a row, the boot task stops applying the offset until you apply one again, and the resume task refuses to re-apply it as well (it does not change the crash counter). Manage both with the GUI toggle or `ryzen-undervolt autostart <install|remove|status>`.
 
 ## ✅ Status
 
 Verified on an AMD Ryzen 7 5700X3D (Vermeer, SMU 56.78.0 / `0x00384e00`):
 
-- `cargo test` — 19 unit tests pass
+- `cargo test` — 26 unit tests pass
 - CPU detection: `Vermeer (family 0x19, model 0x21, 8 physical cores)`
 - `list` reads per-core offsets from the SMU
 - `set -30` and the GUI **Apply & Save** apply to all 8 cores with `-30 mV` readback and save the config
@@ -173,6 +178,7 @@ Not yet verified by this project:
 
 - Real hardware runs on any CPU family other than Vermeer (the command tables come from ZenStates-Core/zensmu; treat other families as community-tested)
 - Readback-less APUs (Strix Point/Halo, Van Gogh) and the all-core-only Cyan Skillfish path
+- Automatic re-apply after sleep/hibernation through the `ryzen-undervolt-resume` task (its XML and argument handling are unit-tested, but it has not been exercised on real hardware yet)
 
 ## ❓ FAQ and troubleshooting
 
@@ -182,7 +188,7 @@ Not yet verified by this project:
 
 **My PC became unstable after applying an offset.** Run `ryzen-undervolt reset` (or click **Reset to 0** in the GUI), then try a smaller offset. A reboot also clears the offsets, but the startup task applies the saved one again; it pauses itself after two failed boots in a row.
 
-**Do my settings survive a reboot?** Not by themselves. SMU offsets are runtime settings; enable **Apply saved config at Windows startup** (or `ryzen-undervolt autostart install`) to re-apply them at boot.
+**Do my settings survive a reboot, sleep or hibernation?** Not by themselves. SMU offsets are runtime settings; enable **Apply saved config at Windows startup** (or `ryzen-undervolt autostart install`) to re-apply them at boot and after sleep/hibernation. An installation made by an older version only has the boot task; reopen the GUI or run `autostart install` again to add the resume task.
 
 **The GUI will not start or says it needs elevation.** Accept the UAC prompt; if it is dismissed, the GUI cannot access the SMU. The CLI must also be run from an Administrator prompt.
 
