@@ -100,9 +100,9 @@ The GUI self-elevates via UAC. The CLI must be started from an elevated prompt.
 
 Newer versions are only **announced** — nothing is ever downloaded or installed automatically.
 
-- **GUI:** checks once at startup on a background thread, so it never delays or blocks the controls. When a newer release exists, a small line shows the version (pre-releases are labelled "pre-release") and an **Open release page** button. The button opens the release page through `explorer.exe`, so the elevated GUI does not start a browser with administrator rights; the link is also shown as copyable text. Failed automatic checks are silent. Untick **Check for newer versions on startup** at the bottom of the window to turn this off; the choice is saved as `update-check=false` in `%ProgramData%\ryzen-undervolt\settings.conf` (next to `config.conf`). Existing config files do not need any change.
+- **GUI:** checks once at startup on a background thread, so it never delays or blocks the controls. When a newer release exists, a small line shows the version (pre-releases are labelled "pre-release") and an **Open release page** button. The button opens the release page through the absolute `%Windows%\explorer.exe` path (built from `GetWindowsDirectoryW`, not from an environment variable or a bare name), so the elevated GUI does not start a browser with administrator rights and cannot run a planted `explorer.exe` from its own folder; the link is also shown as copyable text. Failed automatic checks are silent. Untick **Check for newer versions on startup** at the bottom of the window to turn this off; the choice is saved as `update-check=false` in `%ProgramData%\ryzen-undervolt\settings.conf` (next to `config.conf`). Existing config files do not need any change.
 - **CLI:** only the explicit `ryzen-undervolt check-update` command uses the network. It needs no administrator rights, patches no hardware and is never called by `apply`, the startup tasks or any other command. It prints the newer version and release link, or explains why the check failed and exits non-zero.
-- **How the check works:** one HTTPS GET to `https://api.github.com/repos/CowJuice69/ryzen-undervolt-windows/releases?per_page=20` with a 5 second timeout, a 512 KiB response cap, no redirects and the generic User-Agent `ryzen-undervolt-update-check` (no user or machine data). Drafts and unparsable tags are ignored; all valid releases, including pre-releases, are compared numerically as semantic versions and the highest is chosen. Only the strictly validated version tag is displayed, and the link is built from the fixed release-page URL plus that tag — no other response text or URL is used.
+- **How the check works:** one HTTPS GET to `https://api.github.com/repos/CowJuice69/ryzen-undervolt-windows/releases?per_page=20` with a 5 second timeout, a 512 KiB response cap, no redirects and the generic User-Agent `ryzen-undervolt-update-check` (no user or machine data). Both executables are linked with `/DEPENDENTLOADFLAG:0x800` (MSVC builds via `build.rs`), so imported DLLs such as WinHTTP load only from System32; `schtasks.exe` is also started from its absolute System32 path. Drafts and unparsable tags are ignored; all valid releases, including pre-releases, are compared numerically as semantic versions and the highest is chosen. Only the strictly validated version tag is displayed, and the link is built from the fixed release-page URL plus that tag — no other response text or URL is used.
 - **Existing versions must be updated by hand once.** Releases up to 0.3.0 have no update check, so replacing both executables manually from the [releases page](https://github.com/CowJuice69/ryzen-undervolt-windows/releases) is required one time to get a version that includes this notice.
 
 <a id="compatibility"></a>
@@ -150,7 +150,7 @@ Outputs:
 
 Keep both executables in the same folder.
 
-Run the tests with `cargo test` (38 unit tests covering CPU classification, capability tables, CPUID decoding, core masks, offset decoding, config parsing/validation, task XML generation/encoding, `apply` argument parsing, update version parsing/selection from local fixtures and the update-check setting). The update tests never use the network or touch the CPU.
+Run the tests with `cargo test` (39 unit tests covering CPU classification, capability tables, CPUID decoding, core masks, offset decoding, config parsing/validation, task XML generation/encoding, `apply` argument parsing, update version parsing/selection from local fixtures, the update-check setting and the explorer path builder). The update tests never use the network or touch the CPU.
 
 ## 🔍 How it works
 
@@ -181,7 +181,7 @@ Both tasks ignore new instances, run on battery, and have a 10-minute execution 
 
 Verified on an AMD Ryzen 7 5700X3D (Vermeer, SMU 56.78.0 / `0x00384e00`):
 
-- `cargo test` — 38 unit tests pass
+- `cargo test` — 39 unit tests pass
 - CPU detection: `Vermeer (family 0x19, model 0x21, 8 physical cores)`
 - `list` reads per-core offsets from the SMU
 - `set -30` and the GUI **Apply & Save** apply to all 8 cores with `-30 mV` readback and save the config

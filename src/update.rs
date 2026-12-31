@@ -24,7 +24,7 @@ use windows_sys::Win32::Networking::WinHttp::{
 };
 
 use crate::config;
-use crate::win::to_wide;
+use crate::win::{to_wide, windows_directory};
 
 pub const REPOSITORY: &str = "CowJuice69/ryzen-undervolt-windows";
 pub const RELEASES_API_URL: &str =
@@ -826,14 +826,23 @@ pub fn save_update_check_setting(path: &Path, enabled: bool) -> Result<(), Strin
     })
 }
 
-/// Opens the release page through `explorer.exe` so this elevated GUI does not
+fn explorer_path_for(windows_dir: &Path) -> PathBuf {
+    windows_dir.join("explorer.exe")
+}
+
+/// Opens the release page through the absolute `%Windows%\explorer.exe` path
+/// (from `GetWindowsDirectoryW`, never from an environment variable or a bare
+/// name) so this elevated GUI cannot start a planted executable and does not
 /// launch a browser with administrator rights. Only pass URLs built by
 /// `LatestRelease::url()` (constant base plus a strictly validated tag).
 pub fn open_release_page(url: &str) -> bool {
     if !url.starts_with(RELEASE_PAGE_BASE) {
         return false;
     }
-    std::process::Command::new("explorer.exe")
+    let Some(windows_dir) = windows_directory() else {
+        return false;
+    };
+    std::process::Command::new(explorer_path_for(&windows_dir))
         .arg(url)
         .spawn()
         .is_ok()
@@ -1062,5 +1071,20 @@ mod tests {
         assert!(!open_release_page("https://example.invalid/"));
         assert!(!open_release_page("http://127.0.0.1/"));
         assert!(!open_release_page("file:///C:/Windows/System32/cmd.exe"));
+    }
+
+    #[test]
+    fn explorer_path_is_built_from_the_windows_directory() {
+        assert_eq!(
+            explorer_path_for(Path::new(r"C:\Windows")),
+            PathBuf::from(r"C:\Windows\explorer.exe")
+        );
+        assert_eq!(
+            explorer_path_for(Path::new(r"D:\Other Windows")),
+            PathBuf::from(r"D:\Other Windows\explorer.exe")
+        );
+        let actual = windows_directory().expect("GetWindowsDirectoryW must succeed");
+        assert!(actual.is_absolute());
+        assert!(explorer_path_for(&actual).ends_with("explorer.exe"));
     }
 }

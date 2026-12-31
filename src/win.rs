@@ -1,18 +1,51 @@
 //! Small Win32 helpers: elevation checks, relaunch-as-admin and message boxes.
 
-use std::ffi::c_void;
+use std::ffi::{c_void, OsString};
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::Security::{
     GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
 };
+use windows_sys::Win32::System::SystemInformation::{GetSystemDirectoryW, GetWindowsDirectoryW};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, SW_SHOWNORMAL};
 
 pub fn to_wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Calls a Win32 directory query (never an environment variable) and returns
+/// the resulting absolute directory path.
+fn query_system_directory(
+    mut query: impl FnMut(*mut u16, u32) -> u32,
+) -> Option<PathBuf> {
+    let mut buffer = vec![0u16; 260];
+    loop {
+        let len = query(buffer.as_mut_ptr(), buffer.len() as u32) as usize;
+        if len == 0 {
+            return None;
+        }
+        if len < buffer.len() {
+            return Some(PathBuf::from(OsString::from_wide(&buffer[..len])));
+        }
+        buffer.resize(len + 1, 0);
+    }
+}
+
+/// Absolute Windows directory from `GetWindowsDirectoryW`.
+pub fn windows_directory() -> Option<PathBuf> {
+    query_system_directory(|buffer, len| unsafe { GetWindowsDirectoryW(buffer, len) })
+}
+
+/// Absolute `System32\<name>` path from `GetSystemDirectoryW`, safe to pass to
+/// `Command::new` from an elevated process instead of a bare executable name.
+pub fn system32_exe(name: &str) -> Option<PathBuf> {
+    query_system_directory(|buffer, len| unsafe { GetSystemDirectoryW(buffer, len) })
+        .map(|dir| dir.join(name))
 }
 
 /// Returns true when the current process runs with an elevated (administrator) token.

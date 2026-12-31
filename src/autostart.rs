@@ -23,18 +23,10 @@ pub enum TaskState {
     Unknown(String),
 }
 
-fn schtasks_exe() -> PathBuf {
-    if let Some(root) = std::env::var_os("SystemRoot") {
-        let candidate = PathBuf::from(root).join("System32").join("schtasks.exe");
-        if candidate.exists() {
-            return candidate;
-        }
-    }
-    PathBuf::from("schtasks.exe")
-}
-
 fn schtasks(args: &[&str]) -> Result<Output, String> {
-    Command::new(schtasks_exe())
+    let exe = crate::win::system32_exe("schtasks.exe")
+        .ok_or_else(|| "cannot locate System32\\schtasks.exe".to_string())?;
+    Command::new(exe)
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
