@@ -418,7 +418,7 @@ impl App {
                     Ok(()) => {
                         self.message = Some((
                             BannerKind::Success,
-                            "Startup task installed: the saved config is applied as SYSTEM at boot."
+                            "Startup tasks installed: the saved config is applied as SYSTEM at boot and after sleep or hibernation."
                                 .to_string(),
                         ));
                     }
@@ -428,7 +428,7 @@ impl App {
         } else {
             match autostart::remove() {
                 Ok(()) => {
-                    self.message = Some((BannerKind::Success, "Startup task removed.".to_string()));
+                    self.message = Some((BannerKind::Success, "Startup tasks removed.".to_string()));
                 }
                 Err(err) => self.message = Some((BannerKind::Error, err)),
             }

@@ -94,11 +94,40 @@ fn parse_set_args(args: &[String]) -> (i32, Option<usize>, bool) {
     (offset, cores, force)
 }
 
-/// Returns (force, boot).
-fn parse_apply_args(args: &[String]) -> (bool, bool) {
-    let boot = args.iter().any(|arg| arg == "--boot");
-    let rest: Vec<String> = args.iter().filter(|arg| *arg != "--boot").cloned().collect();
-    (parse_force_flag(&rest), boot)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApplyMode {
+    Normal,
+    /// Started by the boot task; guarded by the boot crash loop counter.
+    Boot,
+    /// Started after sleep/hibernate; refuses when the boot guard is tripped
+    /// but does not count attempts or wait for stability.
+    Resume,
+}
+
+/// Returns (force, mode).
+fn parse_apply_args(args: &[String]) -> Result<(bool, ApplyMode), String> {
+    let mut force = false;
+    let mut boot = false;
+    let mut resume = false;
+    for arg in args {
+        match arg.as_str() {
+            "--force" => force = true,
+            "--boot" => boot = true,
+            "--resume" => resume = true,
+            other => return Err(format!("unexpected argument: {other}")),
+        }
+    }
+    if boot && resume {
+        return Err("--boot and --resume cannot be used together".to_string());
+    }
+    let mode = if boot {
+        ApplyMode::Boot
+    } else if resume {
+        ApplyMode::Resume
+    } else {
+        ApplyMode::Normal
+    };
+    Ok((force, mode))
 }
 
 fn parse_force_flag(args: &[String]) -> bool {
@@ -192,7 +221,11 @@ fn cmd_set(args: &[String]) {
 }
 
 fn cmd_apply(args: &[String]) {
-    let (force, boot) = parse_apply_args(args);
+    let (force, mode) = match parse_apply_args(args) {
+        Ok(parsed) => parsed,
+        Err(err) => fail(&err),
+    };
+    let boot = mode == ApplyMode::Boot;
     let info = check_cpu();
     let Some(caps) = info.caps else {
         fail("Curve Optimizer is not supported on this CPU");
@@ -211,7 +244,7 @@ fn cmd_apply(args: &[String]) {
         Err(err) => fail(&err),
     };
 
-    if boot && bootguard::is_blocked(&path) {
+    if mode != ApplyMode::Normal && bootguard::is_blocked(&path) {
         fail(&format!(
             "Windows did not stay up after the last {} boots with this offset; not applying it. Run 'ryzen-undervolt set' with a smaller offset",
             bootguard::MAX_ATTEMPTS
@@ -348,12 +381,27 @@ fn cmd_info() {
         ),
         Err(_) => println!("Config:     {} (not saved)", path.display()),
     }
-    let startup = match autostart::query_state() {
-        autostart::TaskState::Installed => format!("task '{}' installed", autostart::TASK_NAME),
-        autostart::TaskState::Missing => "no startup task".to_string(),
-        autostart::TaskState::Unknown(err) => {
-            format!("unknown ({err}) - run elevated to query the task")
+    let boot_state = autostart::query_state();
+    let resume_state = autostart::query_resume_state();
+    let startup = match (&boot_state, &resume_state) {
+        (autostart::TaskState::Installed, autostart::TaskState::Installed) => format!(
+            "tasks '{}' and '{}' installed",
+            autostart::TASK_NAME,
+            autostart::RESUME_TASK_NAME
+        ),
+        (autostart::TaskState::Missing, autostart::TaskState::Missing) => {
+            "no startup task".to_string()
         }
+        (autostart::TaskState::Unknown(err), autostart::TaskState::Unknown(_)) => {
+            format!("unknown ({err}) - run elevated to query the tasks")
+        }
+        _ => format!(
+            "boot task '{}': {}; resume task '{}': {} (run 'ryzen-undervolt autostart install' to update)",
+            autostart::TASK_NAME,
+            task_state_text(&boot_state),
+            autostart::RESUME_TASK_NAME,
+            task_state_text(&resume_state)
+        ),
     };
     println!("Startup:    {startup}");
     if bootguard::is_blocked(&path) {
@@ -377,20 +425,35 @@ fn cmd_show() {
     }
 }
 
+fn task_state_text(state: &autostart::TaskState) -> String {
+    match state {
+        autostart::TaskState::Installed => "installed".to_string(),
+        autostart::TaskState::Missing => "missing".to_string(),
+        autostart::TaskState::Unknown(err) => format!("unknown ({err})"),
+    }
+}
+
+fn print_task_status(label: &str, name: &str, state: &autostart::TaskState) {
+    match state {
+        autostart::TaskState::Installed => println!("{label} task '{name}' is installed"),
+        autostart::TaskState::Missing => println!("{label} task '{name}' is not installed"),
+        autostart::TaskState::Unknown(err) => {
+            println!("Cannot query {label} task '{name}': {err} (run elevated)")
+        }
+    }
+}
+
 fn cmd_autostart(args: &[String]) {
     let action = args.first().map(String::as_str).unwrap_or("");
     match action {
-        "status" => match autostart::query_state() {
-            autostart::TaskState::Installed => {
-                println!("Startup task '{}' is installed", autostart::TASK_NAME)
-            }
-            autostart::TaskState::Missing => {
-                println!("Startup task '{}' is not installed", autostart::TASK_NAME)
-            }
-            autostart::TaskState::Unknown(err) => {
-                println!("Cannot query startup task: {err} (run elevated)")
-            }
-        },
+        "status" => {
+            print_task_status("Boot", autostart::TASK_NAME, &autostart::query_state());
+            print_task_status(
+                "Resume (after sleep/hibernate)",
+                autostart::RESUME_TASK_NAME,
+                &autostart::query_resume_state(),
+            );
+        }
         "install" => {
             require_admin();
             let exe = match std::env::current_exe() {
@@ -399,8 +462,9 @@ fn cmd_autostart(args: &[String]) {
             };
             match autostart::install(&exe) {
                 Ok(()) => println!(
-                    "Startup task '{}' installed (runs '{}' apply --boot as SYSTEM)",
+                    "Startup tasks '{}' (boot, 'apply --boot') and '{}' (resume, 'apply --resume') installed (run '{}' as SYSTEM)",
                     autostart::TASK_NAME,
+                    autostart::RESUME_TASK_NAME,
                     autostart::installed_cli_path().display()
                 ),
                 Err(err) => fail(&err),
@@ -409,7 +473,11 @@ fn cmd_autostart(args: &[String]) {
         "remove" => {
             require_admin();
             match autostart::remove() {
-                Ok(()) => println!("Startup task '{}' removed", autostart::TASK_NAME),
+                Ok(()) => println!(
+                    "Startup tasks '{}' and '{}' removed",
+                    autostart::TASK_NAME,
+                    autostart::RESUME_TASK_NAME
+                ),
                 Err(err) => fail(&err),
             }
         }
@@ -429,7 +497,7 @@ USAGE:
   ryzen-undervolt reset                                 Reset offsets to 0 and remove saved config
   ryzen-undervolt show                                  Show the saved config
   ryzen-undervolt info                                  Show CPU, config and startup-task status
-  ryzen-undervolt autostart <install|remove|status>     Manage the boot task (runs 'apply' as SYSTEM)
+  ryzen-undervolt autostart <install|remove|status>     Manage the boot/resume tasks (run 'apply' as SYSTEM)
   ryzen-undervolt --version
 
 Supported CPUs:
@@ -470,5 +538,42 @@ fn main() {
         "info" => cmd_info(),
         "autostart" => cmd_autostart(&args[1..]),
         other => fail(&format!("unknown command: {other} (try --help)")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn parse_apply_args_handles_modes_and_rejects_conflicts() {
+        assert_eq!(parse_apply_args(&args(&[])), Ok((false, ApplyMode::Normal)));
+        assert_eq!(
+            parse_apply_args(&args(&["--force"])),
+            Ok((true, ApplyMode::Normal))
+        );
+        assert_eq!(parse_apply_args(&args(&["--boot"])), Ok((false, ApplyMode::Boot)));
+        assert_eq!(
+            parse_apply_args(&args(&["--boot", "--force"])),
+            Ok((true, ApplyMode::Boot))
+        );
+        assert_eq!(
+            parse_apply_args(&args(&["--resume"])),
+            Ok((false, ApplyMode::Resume))
+        );
+        assert_eq!(
+            parse_apply_args(&args(&["--force", "--resume"])),
+            Ok((true, ApplyMode::Resume))
+        );
+        let conflict = parse_apply_args(&args(&["--boot", "--resume"])).unwrap_err();
+        assert!(conflict.contains("--boot") && conflict.contains("--resume"));
+        let conflict_force = parse_apply_args(&args(&["--resume", "--force", "--boot"])).unwrap_err();
+        assert!(conflict_force.contains("--boot") && conflict_force.contains("--resume"));
+        let unknown = parse_apply_args(&args(&["--bogus"])).unwrap_err();
+        assert!(unknown.contains("--bogus"));
     }
 }
